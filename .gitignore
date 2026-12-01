@@ -1,0 +1,15 @@
+node_modules/
+**/node_modules/
+lib/
+*.tsbuildinfo
+.DS_Store
+**/.DS_Store
+target/
+**/target/
+crates/continuity/*.node
+crates/continuity/index.js
+crates/continuity/index.d.ts
+*.db
+*.db-wal
+*.db-shm
+.build-client/

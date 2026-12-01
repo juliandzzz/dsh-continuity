@@ -1,0 +1,117 @@
+{
+  "name": "dsh-continuity",
+  "version": "0.1.0",
+  "description": "Session handoff compaction, history search, and lifelong memory plugin for DeepSeek Harness",
+  "license": "MIT",
+  "author": "Zhongzhu Deng",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/juliandzzz/dsh-continuity.git"
+  },
+  "homepage": "https://github.com/juliandzzz/dsh-continuity#readme",
+  "bugs": {
+    "url": "https://github.com/juliandzzz/dsh-continuity/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "dsh-bundle",
+    "compaction",
+    "memory",
+    "history"
+  ],
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "files": [
+    "lib",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ts": "node scripts/build.mjs --ts",
+    "build:client": "node scripts/build.mjs --client",
+    "build:napi": "node scripts/build.mjs --napi",
+    "clean": "node -e \"import('node:fs').then(({rmSync}) => rmSync('lib', { recursive: true, force: true }))\"",
+    "test": "pnpm run build && node --test test/hygiene/build-hygiene.test.mjs && vitest run",
+    "typecheck": "tsrs -p tsconfig.test.json --noEmit",
+    "lint": "oxlint src test scripts && oxlint --type-aware --tsconfig tsconfig.test.json src test",
+    "fmt": "oxfmt src test scripts",
+    "check": "pnpm run lint && oxfmt --check src test scripts && pnpm run typecheck"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.3"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0-alpha.2",
+    "@deepseek-ai/dsh-agent": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-commands": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-projection": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-token-meter": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.2"
+  },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-loader": "^1.2.0-alpha.2",
+    "@deepseek-ai/dsh-agent": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-agent-default-model": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-connection": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-commands": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-config-editor": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-credentials": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-llm": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-persistence": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-session-projection": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-settings": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-token-meter": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tool-registry-native": "^0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.2",
+    "@napi-rs/cli": "^3.10.3",
+    "@types/node": "^22.20.0",
+    "oxfmt": "0.78.0",
+    "oxlint": "1.93.0",
+    "oxlint-tsgolint": "7.0.2007",
+    "tsrs": "0.20.0-ts7.1.0-beta",
+    "vitest": "^4.1.11"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

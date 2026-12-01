@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": ".build-client",
+    "rootDir": "src/client",
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "lib": ["ES2024", "DOM"],
+    "types": []
+  },
+  "include": ["src/client/**/*.ts"],
+  "exclude": []
+}
