@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    name: Build Native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: continuity.darwin-arm64.node
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            artifact: continuity.darwin-x64.node
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: continuity.linux-x64-gnu.node
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            artifact: continuity.linux-arm64-gnu.node
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: continuity.win32-x64-msvc.node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build.mjs --napi --target ${{ matrix.target }}
+      - name: Stage platform-tagged native binary
+        shell: bash
+        run: |
+          mkdir -p dist-native
+          cp "crates/continuity/${{ matrix.artifact }}" "dist-native/${{ matrix.artifact }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: dist-native/${{ matrix.artifact }}
+          if-no-files-found: error
+
+  package-release:
+    name: Package & Publish GitHub Release
+    needs: build-native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:ts && pnpm run build:client
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: dist-native
+          merge-multiple: true
+      - name: Pack universal and per-platform DSH bundle tarballs
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          mkdir -p release-assets
+
+          # 1. Per-platform slim tarballs (contain lib/continuity.node for that platform)
+          for node_file in dist-native/continuity.*.node; do
+            base="$(basename "$node_file")"
+            plat="${base#continuity.}"
+            plat="${plat%.node}"
+            rm -f lib/continuity*.node
+            cp "$node_file" lib/continuity.node
+            packed="$(pnpm pack --pack-destination release-assets | tail -n 1)"
+            mv "$packed" "release-assets/dsh-continuity-${TAG}-${plat}.tgz"
+            cp "$node_file" "release-assets/${base}"
+          done
+
+          # 2. Universal multi-platform tarball (contains all platform-tagged lib/continuity.<platform>.node)
+          rm -f lib/continuity*.node
+          cp dist-native/continuity.*.node lib/
+          packed="$(pnpm pack --pack-destination release-assets | tail -n 1)"
+          mv "$packed" "release-assets/dsh-continuity-${TAG}-universal.tgz"
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+      - name: Upload GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --title "dsh-continuity $TAG" --generate-notes
+          fi

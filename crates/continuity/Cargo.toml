@@ -1,0 +1,25 @@
+[package]
+name = "continuity"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi4", "tokio_rt", "serde-json"] }
+napi-derive = "3"
+thiserror = "2"
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+rusqlite = { workspace = true }
+regex = { workspace = true }
+reqwest = { workspace = true }
+dbscan = "0.3.1"
+
+[build-dependencies]
+napi-build = "2"
+
+[dev-dependencies]
+tempfile = { workspace = true }
