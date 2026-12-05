@@ -1,6 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -72,7 +73,7 @@ function mockLlm(
 }
 
 function makeSessionWithTurn(id: string): Session {
-  const session = Session.create(SessionId(id))
+  const session = createTestSession(SessionId(id))
   session.append(
     'user/message',
     createUserMessage({

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession as createSession } from '../fixtures/test-session.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -42,7 +43,7 @@ describe('Memory Guidance: Stable System Prompt Ownership', () => {
 
   function createTestSession(id = 'test-session-guidance') {
     const sessionId = SessionId(id)
-    const session = Session.create(sessionId)
+    const session = createSession(sessionId)
     const agent = {
       id: sessionId,
       session,

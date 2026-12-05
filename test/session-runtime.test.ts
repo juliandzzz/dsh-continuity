@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import { registerProjection, selectedModel, surfaceEvents } from '../src/session-runtime.js'
@@ -17,7 +18,7 @@ const definition = {
 
 describe('Session runtime compatibility', () => {
   it('prefers the durable selection over an older request header on Desktop', () => {
-    const session = Session.create(SessionId('desktop-model'))
+    const session = createTestSession(SessionId('desktop-model'))
     session.append('request/header', { reason: 'initial', header: { config: { provider: 'old', model: 'old' } } })
     const agent = { session, options: { provider: 'fallback', model: 'fallback' } } as unknown as Agent
     const recorded = { provider: 'selected', model: 'selected' }
@@ -29,7 +30,7 @@ describe('Session runtime compatibility', () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await registerProjection(ctx, definition)
-    expect(projection.stateOf(Session.create(SessionId('current-runtime')))).toBe(false)
+    expect(projection.stateOf(createTestSession(SessionId('current-runtime')))).toBe(false)
     await ctx.fiber.dispose()
   })
 
@@ -37,14 +38,14 @@ describe('Session runtime compatibility', () => {
     const stateOf = vi.fn(() => false)
     const registry = { register: vi.fn(() => () => {}), stateOf }
     const ctx = { sessionProjections: registry } as unknown as Context
-    const session = Session.create(SessionId('desktop-runtime'))
+    const session = createTestSession(SessionId('desktop-runtime'))
     const projection = await registerProjection(ctx, definition)
     expect(projection.stateOf(session)).toBe(false)
     expect(stateOf).toHaveBeenCalledWith(session, definition.key)
   })
 
   it('reads legacy surface nodes when the host has no surface event accessor', () => {
-    const session = Session.create(SessionId('desktop-surface'))
+    const session = createTestSession(SessionId('desktop-surface'))
     const event = session.append(
       'user/message',
       createUserMessage({

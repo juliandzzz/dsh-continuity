@@ -1,7 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { type Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage, createUserMessage, type Message } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from './test-session.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -133,7 +134,7 @@ export function textOf(result: ToolExecutionResult): string {
 
 /** A live session with the plugin's listeners driven manually. */
 export function newSession(id: string): Session {
-  return Session.create(SessionId(id))
+  return createTestSession(SessionId(id))
 }
 
 /** Announce a session to the plugin (backfill) as `session/created` would. */

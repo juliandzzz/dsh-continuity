@@ -13,12 +13,16 @@ import {
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import {
-  Session,
+  buildSessionHeader,
+  checkSessionLog,
   type EpochHeader,
+  type Session,
   type SessionEvent,
   type SessionSeq,
   type SurfaceIntent,
 } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { Session as SessionImpl } from '@deepseek-ai/dsh-session-store'
 import type { SessionProjectionMap, SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import type {} from '../dsh-events.js'
 import { buildEntries, surfaceEvents, type ProjectionReader, type SurfaceEntry } from '../session-runtime.js'
@@ -349,7 +353,11 @@ function ensureCheckpointFits(
   const before = captureSyncFailure(() => tokenMeter.measure(session, requestHeader))
   if (!before.ok) return before
 
-  const preview = Session.create(session.id)
+  // In-memory, unpublished Session: nothing is stored or announced.
+  const preview = SessionImpl.fromData(
+    new ArraySessionData(checkSessionLog(session.id, buildSessionHeader(session.id), undefined, undefined, 'snapshot')),
+    { mode: 'create' },
+  )
   const head = entries[0]?.event
   if (head?.type === 'system/message') {
     preview.append('system/message', head.data, { surfaceOp: 'append' })

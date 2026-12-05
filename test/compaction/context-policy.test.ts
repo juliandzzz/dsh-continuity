@@ -10,7 +10,8 @@ import {
   type Message,
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { handoffPathForSession } from '../../src/compaction/handoff.js'
 import { isCompactCheckpointSource } from '../../src/source.js'
@@ -179,7 +180,7 @@ async function budgetSetup(options: BudgetOptions): Promise<BudgetHarness> {
     warns.push(String(message))
   }) as never
 
-  const session = Session.create(SessionId(id))
+  const session = createTestSession(SessionId(id))
   announce(ctx, session)
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
