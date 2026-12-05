@@ -2,7 +2,8 @@ import { expect, it } from 'vitest'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { compactSession } from '../../src/compaction/compaction.js'
 import { handoffPathForSession } from '../../src/compaction/handoff.js'
@@ -73,7 +74,7 @@ it('accepts a pointer window after removing an image priced under the current ro
   })
   await ctx.plugin(TokenMeter)
   const meter = ctx.get('tokenMeter') as TokenMeter
-  const session = Session.create(SessionId('audit-real-image-meter'))
+  const session = createTestSession(SessionId('audit-real-image-meter'))
   announce(ctx, session)
   session.append('request/header', { reason: 'initial', header: { config: testModelSelection } })
   const first = session.append(
@@ -133,7 +134,7 @@ it('rejects a pointer window that exceeds the newly selected model capacity', as
   })
   await ctx.plugin(TokenMeter)
   const meter = ctx.get('tokenMeter') as TokenMeter
-  const session = Session.create(SessionId('audit-switched-image-meter'))
+  const session = createTestSession(SessionId('audit-switched-image-meter'))
   announce(ctx, session)
   session.append('request/header', { reason: 'initial', header: { config: { provider: 'test', model: 'old-model' } } })
   const head = session.append(

@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -352,7 +353,7 @@ describe('history recording and tools', () => {
     await second.plugin(ToolRuntime)
     await second.plugin(NativeToolRegistry)
     await second.plugin(HistoryNotes, { rootDir: dir })
-    const resumed = Session.create(SessionId('sess-hist-4'), session.snapshotEvents())
+    const resumed = createTestSession(SessionId('sess-hist-4'), session.snapshotEvents())
     announce(second, resumed)
     say(second, resumed, 'after restart')
     await settle()
@@ -375,7 +376,7 @@ describe('history recording and tools', () => {
     // A restart reseeds from the store: the boundary item keeps its identity and
     // post-restart events continue the same sequence.
     const second = await resumeContext(dir)
-    const resumed = Session.create(SessionId('sess-hist-resume'), session.snapshotEvents())
+    const resumed = createTestSession(SessionId('sess-hist-resume'), session.snapshotEvents())
     announce(second, resumed)
     say(second, resumed, 'after the boundary')
     await settle()

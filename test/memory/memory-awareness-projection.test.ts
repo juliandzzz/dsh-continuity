@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession, forkTestSession } from '../fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import {
   MEMORY_AWARENESS_SECTION,
@@ -13,10 +14,9 @@ import {
 describe('memory awareness session projection', () => {
   it('retains prior injection after replacement, restore, and fork', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
-    const session = ctx.sessions.create(SessionId('memory-awareness-parent'))
+    const session = createTestSession(SessionId('memory-awareness-parent'))
     expect(projection.stateOf(session).injected).toBe(false)
 
     const awareness = session.append(
@@ -46,18 +46,17 @@ describe('memory awareness session projection', () => {
     )
     expect(projection.stateOf(session).injected).toBe(true)
 
-    const restored = Session.create(SessionId('memory-awareness-restored'), session.snapshotEvents())
+    const restored = createTestSession(SessionId('memory-awareness-restored'), session.snapshotEvents())
     expect(projection.stateOf(restored).injected).toBe(true)
-    const fork = ctx.sessions.fork(session, undefined, SessionId('memory-awareness-fork'))
+    const fork = forkTestSession(session, SessionId('memory-awareness-fork'))
     expect(projection.stateOf(fork).injected).toBe(true)
   })
 
   it('resets after a compaction that shadows the awareness message', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
-    const session = ctx.sessions.create(SessionId('awareness-shadowed'))
+    const session = createTestSession(SessionId('awareness-shadowed'))
     const awareness = session.append(
       'user/message',
       createUserMessage({
@@ -86,10 +85,9 @@ describe('memory awareness session projection', () => {
 
   it('keeps an awareness message that the compaction does not shadow', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
-    const session = ctx.sessions.create(SessionId('awareness-unshadowed'))
+    const session = createTestSession(SessionId('awareness-unshadowed'))
     const awareness = session.append(
       'user/message',
       createUserMessage({
@@ -115,10 +113,9 @@ describe('memory awareness session projection', () => {
   })
   it('reinjects once in the window a compaction opened', async () => {
     const ctx = new Context()
-    await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
-    const session = ctx.sessions.create(SessionId('awareness-reinject'))
+    const session = createTestSession(SessionId('awareness-reinject'))
 
     let preStep: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
     const hookCtx = {
@@ -176,7 +173,7 @@ describe('memory awareness session projection', () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
-    const original = Session.create(SessionId('awareness-before-restore'))
+    const original = createTestSession(SessionId('awareness-before-restore'))
     original.append(
       'user/message',
       createUserMessage({
@@ -189,7 +186,7 @@ describe('memory awareness session projection', () => {
       }),
       { surfaceOp: 'append' },
     )
-    const restored = Session.create(SessionId('awareness-after-restore'), original.snapshotEvents())
+    const restored = createTestSession(SessionId('awareness-after-restore'), original.snapshotEvents())
 
     let preStep: ((payload: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
     const hookCtx = {

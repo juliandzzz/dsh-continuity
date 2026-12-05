@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSyn
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import {
   INITIAL_HANDOFF_TEMPLATE,
   MAX_VERBATIM_ENTRY_CHARS,
@@ -186,8 +187,8 @@ describe('session handoff documents', () => {
     const childId = SessionId('child-sess')
     const siblingId = SessionId('sibling-sess')
 
-    const root = Session.create(parentId)
-    const child = Session.create(childId, undefined, {
+    const root = createTestSession(parentId)
+    const child = createTestSession(childId, undefined, {
       version: 4,
       id: childId,
       createdAt: Date.now(),

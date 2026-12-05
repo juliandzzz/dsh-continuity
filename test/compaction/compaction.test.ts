@@ -14,7 +14,8 @@ import {
   type ToolCallId,
   type UserMessage,
 } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent, type Session } from '@deepseek-ai/dsh-session'
+import { createTestSession } from '../fixtures/test-session.js'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import {
   compactSession,
@@ -107,7 +108,7 @@ function appendAssistant(ctx: Context, session: Session, text: string): void {
 
 /** A live session with one system head, one user turn, and one assistant reply. */
 function workingSession(ctx: Context, id: string, options: { system?: boolean } = {}): Session {
-  const session = Session.create(SessionId(id))
+  const session = createTestSession(SessionId(id))
   announce(ctx, session)
   if (options.system ?? true) appendSystem(ctx, session)
   say(ctx, session, 'Build the parser and keep the handoff current.')
@@ -487,8 +488,8 @@ describe('handoff cut', () => {
 describe('handoff system prompt section', () => {
   it('registers continuity:handoff with the session path and the five sections', async () => {
     const { ctx, dir } = await setup({ tokenBudget: { enabled: false } })
-    const first = Session.create(SessionId('cf-prompt-a'))
-    const second = Session.create(SessionId('cf-prompt-b'))
+    const first = createTestSession(SessionId('cf-prompt-a'))
+    const second = createTestSession(SessionId('cf-prompt-b'))
     const assemblyOf = (session: Session) => ctx.systemPrompt.assemble({ session })
 
     expect(HANDOFF_SECTION_NAME).toBe('continuity:handoff')
@@ -554,7 +555,7 @@ describe('automatic handoff initialization and verbatim ingestion', () => {
     const parentId = SessionId('auto-parent')
     const childId = SessionId('auto-child')
 
-    const root = Session.create(parentId)
+    const root = createTestSession(parentId)
     announce(ctx, root)
     const rootPath = handoffPathForSession(dir, root.id)
     expect(existsSync(rootPath)).toBe(true)
@@ -570,7 +571,7 @@ describe('automatic handoff initialization and verbatim ingestion', () => {
     expect(rootContent).toContain('- First human instruction\n- Second human instruction')
     expect(rootContent).not.toContain('Ignored runtime notice')
 
-    const child = Session.create(childId, undefined, {
+    const child = createTestSession(childId, undefined, {
       version: 4,
       id: childId,
       createdAt: Date.now(),
