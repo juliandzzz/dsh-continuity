@@ -389,7 +389,7 @@ describe('handoff cut', () => {
 
     const summaryEvent = summaryOf(harness.session)
     const state = harness.projection.stateOf(harness.session)
-    expect(compactionProjectionDefinition.stateVersion).toBe(9)
+    expect(compactionProjectionDefinition.stateVersion).toBe(10)
     expect(state.windows).toEqual([
       {
         seq: summaryEvent.seq,
@@ -403,6 +403,8 @@ describe('handoff cut', () => {
     expect(state).not.toHaveProperty('pending')
     expect(state).not.toHaveProperty('openTurn')
     expect(state).not.toHaveProperty('previousCheckpoint')
+    expect(state.lastCompactionSeq).toBe(Number(summaryEvent.seq))
+    expect(state.lastUsageSeq).toBeNull()
   })
 
   it('formats an empty todos array as (none) and non-empty todos as JSON in host state', async () => {
@@ -460,6 +462,8 @@ describe('handoff cut', () => {
           data: { shadowedRange: { start: 1, end: 4 }, shadowedTokenCount: 1200 },
         },
       ],
+      lastCompactionSeq: 5,
+      lastUsageSeq: 7,
     })
     expect(valid.modelSelection).toEqual({ provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' })
     expect(valid.windows).toHaveLength(1)

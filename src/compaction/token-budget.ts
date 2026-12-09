@@ -10,7 +10,8 @@
  * Below the threshold the boundary also acts as a passive context gauge: at every
  * 5% bucket from 10% on it appends one informational `<system-reminder>` with the
  * current and threshold token counts, never an instruction. It stays silent while
- * a cycle is armed or the threshold is reached, and any successful cut resets it.
+ * a cycle is armed, when the threshold is reached, or after a compaction before
+ * the new window settles its first provider usage sample.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -21,13 +22,15 @@ import { selectedModel, type ProjectionReader } from '../session-runtime.js'
 import { CONTINUITY_SOURCE_KIND } from '../source.js'
 import { formatTokens } from './checkpoint-history.js'
 import { compactSession, resolveCompactionModel } from './compact-engine.js'
-import type { CompactionProjectionState } from './compaction-projection.js'
+import { hasFreshPressureSample, pressureSampleKey, type CompactionProjectionState } from './compaction-projection.js'
 import { HANDOFF_UPDATE_SUMMARY, ensureHandoffDir, handoffPathForSession, readHandoff } from './handoff.js'
 import type { ArmedState, CompactionBudgetState } from './state.js'
 
 export interface TokenBudgetOptions {
-  /** Fraction of the context window that arms the boundary. */
+  /** Fraction of the context window that arms the boundary (used when `getThresholdRatio` is omitted). */
   readonly thresholdRatio: number
+  /** Optional dynamic reader for `.volatile()` threshold updates. */
+  readonly getThresholdRatio?: (() => number) | undefined
   /** Shared with `/compact` so a manual cut clears a pending arm. */
   readonly budget: CompactionBudgetState
   readonly rootDir?: string | undefined
@@ -38,15 +41,22 @@ export function mountTokenBudget(
   projection: ProjectionReader<CompactionProjectionState>,
   options: TokenBudgetOptions,
 ): void {
-  const { thresholdRatio, rootDir, budget } = options
+  const { rootDir, budget } = options
+  const readThresholdRatio = options.getThresholdRatio ?? (() => options.thresholdRatio)
   // One failure notice per turn and reason; a successful cut clears it.
   const lastFailureNotice = new WeakMap<object, string>()
 
   ctx.on('session/disposed', session => budget.forget(String(session.id)))
   // A turn that ends while armed means the agent replied instead of writing the
   // file. Dropping the arm keeps the next user message out of the shadowed range.
+  // Any committed compaction summary also resets the in-memory arm and gauge.
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end') budget.disarm(String(session.id))
+    if (event.type === 'turn/end') {
+      budget.disarm(String(session.id))
+    } else if (event.type === 'compaction/summary') {
+      budget.recordCut(String(session.id), undefined, true)
+      lastFailureNotice.delete(session)
+    }
   })
 
   ctx.on('agent/pre-step', async ({ agent, turn, signal, modelSelection }, next) => {
@@ -59,7 +69,7 @@ export function mountTokenBudget(
         projection,
         budget,
         lastFailureNotice,
-        thresholdRatio,
+        readThresholdRatio,
         rootDir,
         agent,
         turn,
@@ -100,7 +110,7 @@ interface EvaluatePreStepInput {
   readonly projection: ProjectionReader<CompactionProjectionState>
   readonly budget: CompactionBudgetState
   readonly lastFailureNotice: WeakMap<object, string>
-  readonly thresholdRatio: number
+  readonly readThresholdRatio: () => number
   readonly rootDir: string | undefined
   readonly agent: Agent
   readonly turn: number | undefined
@@ -111,19 +121,30 @@ interface EvaluatePreStepInput {
 interface ResolvedStepContext extends EvaluatePreStepInput {
   readonly tokenMeter: TokenMeter
   readonly resolvedModel: { readonly modelSelection: Readonly<ModelSelection>; readonly contextWindow: number }
+  readonly thresholdRatio: number
   readonly threshold: number
   readonly pressureTokens: number
+  readonly sampleKey: string
   readonly sessionId: string
   readonly handoffPath: string | undefined
 }
 
 async function evaluatePreStep(input: EvaluatePreStepInput): Promise<PreStepAction | undefined> {
-  const { ctx, projection, budget, thresholdRatio, rootDir, agent, signal, modelSelection } = input
+  const { ctx, projection, budget, readThresholdRatio, rootDir, agent, signal, modelSelection } = input
   const tokenMeter = ctx.get('tokenMeter')
   const llm = ctx.get('llm')
   if (!tokenMeter || !llm) return undefined
 
-  const selection = modelSelection ?? selectedModel(agent, projection.stateOf(agent.session).modelSelection)
+  const sessionId = String(agent.session.id)
+  const projectionState = projection.stateOf(agent.session)
+  // After any compaction cut, `tokenMeter.contextPressure()` still reports the
+  // pre-compaction prompt size until a new assistant settlement reports usage.
+  // Ignore that stale sample across both the passive gauge and auto-arm paths.
+  if (!hasFreshPressureSample(projectionState)) {
+    return budget.getArmed(sessionId) === undefined ? undefined : { onEnter: () => budget.disarm(sessionId) }
+  }
+
+  const selection = modelSelection ?? selectedModel(agent, projectionState.modelSelection)
   if (selection === undefined) return undefined
   const model = await resolveCompactionModel(llm, selection, signal)
   if (!model.ok) {
@@ -131,6 +152,7 @@ async function evaluatePreStep(input: EvaluatePreStepInput): Promise<PreStepActi
     return undefined
   }
 
+  const thresholdRatio = readThresholdRatio()
   const threshold = Math.floor(model.value.contextWindow * thresholdRatio)
   if (threshold < 1) {
     throw new Error(`automatic compaction threshold resolves to ${threshold}, not a usable token count`)
@@ -142,20 +164,21 @@ async function evaluatePreStep(input: EvaluatePreStepInput): Promise<PreStepActi
   const pressureTokens = tokenMeter.contextPressure(agent.session).pressureTokens
   if (pressureTokens === undefined) return undefined
 
-  const sessionId = String(agent.session.id)
   const step: ResolvedStepContext = {
     ...input,
     tokenMeter,
     resolvedModel: model.value,
+    thresholdRatio,
     threshold,
     pressureTokens,
+    sampleKey: pressureSampleKey(projectionState, pressureTokens),
     sessionId,
     handoffPath: rootDir === undefined ? undefined : handoffPathForSession(rootDir, agent.session.id),
   }
 
   const armed = budget.getArmed(sessionId)
+  if (pressureTokens < threshold) return evaluateBelowThreshold(step, armed !== undefined)
   if (armed !== undefined) return evaluateArmedStep(step, armed)
-  if (pressureTokens < threshold) return evaluateBelowThreshold(step)
   return evaluateThresholdArm(step)
 }
 
@@ -172,6 +195,7 @@ async function evaluateArmedStep(step: ResolvedStepContext, armed: ArmedState): 
     tokenMeter,
     resolvedModel,
     pressureTokens,
+    sampleKey,
     sessionId,
     handoffPath,
   } = step
@@ -182,10 +206,12 @@ async function evaluateArmedStep(step: ResolvedStepContext, armed: ArmedState): 
 
   if (updated || forced) {
     budget.disarm(sessionId)
-    // One cut per settled sample: the same number reads at every later step
-    // of the turn until a new request reports back.
-    if (budget.isSampleSpent(sessionId, pressureTokens)) return undefined
+    // One cut attempt per settled sample: a failed cut must not retry on
+    // every later step of the turn until a new request reports back.
+    if (budget.isSampleSpent(sessionId, sampleKey)) return undefined
 
+    // Why before `next()`: downstream `agent/pre-step` listeners inspect the
+    // compacted surface to re-inject baseline instructions/runtime/awareness.
     const result = await compactSession(projection, { tokenMeter, sessionProjections: ctx.sessionProjections }, agent, {
       ...resolvedModel,
       signal,
@@ -193,16 +219,13 @@ async function evaluateArmedStep(step: ResolvedStepContext, armed: ArmedState): 
       handoffUpdated: updated,
       ...(rootDir === undefined ? {} : { rootDir }),
     })
-    // The sample is spent either way: a failed cut must not retry on
-    // every later step of the turn until a new request reports back.
-    budget.recordCut(sessionId, pressureTokens, result.compacted)
+    budget.recordCut(sessionId, sampleKey, result.compacted)
     if (result.compacted) {
       lastFailureNotice.delete(agent.session)
       return undefined
     }
     ctx.logger.warn(`dsh-continuity: automatic compaction skipped: ${result.reason}`)
-    const message = failureNotice(lastFailureNotice, agent.session, turn, result.reason)
-    return message === undefined ? undefined : { message }
+    return failureNoticeAction(lastFailureNotice, agent.session, turn, result.reason)
   }
 
   // Still waiting for the write: let this step run. After two post-arm
@@ -219,25 +242,28 @@ async function evaluateArmedStep(step: ResolvedStepContext, armed: ArmedState): 
   }
 }
 
-function evaluateBelowThreshold(step: ResolvedStepContext): PreStepAction | undefined {
+function evaluateBelowThreshold(step: ResolvedStepContext, wasArmed: boolean): PreStepAction | undefined {
   const { budget, sessionId, pressureTokens, resolvedModel, thresholdRatio, threshold } = step
-  budget.clearSpentSample(sessionId)
   // Passive telemetry: one gauge per 5% bucket, never an instruction. A
   // single step may cross several buckets; only the current one is announced.
   const percent = Math.floor((pressureTokens * 100) / resolvedModel.contextWindow)
   const bucket = Math.floor(percent / GAUGE_STEP_PERCENT)
-  if (bucket >= GAUGE_START_BUCKET && budget.shouldNotifyBucket(sessionId, bucket)) {
-    return {
-      message: gaugeNotice(percent, Math.round(thresholdRatio * 100), pressureTokens, threshold),
-      onEnter: () => budget.recordNotifiedBucket(sessionId, bucket),
-    }
+  const shouldGauge = bucket >= GAUGE_START_BUCKET && budget.shouldNotifyBucket(sessionId, bucket)
+  return {
+    ...(shouldGauge
+      ? { message: gaugeNotice(percent, Math.round(thresholdRatio * 100), pressureTokens, threshold) }
+      : {}),
+    onEnter: () => {
+      if (wasArmed) budget.disarm(sessionId)
+      budget.clearSpentSample(sessionId)
+      if (shouldGauge) budget.recordNotifiedBucket(sessionId, bucket)
+    },
   }
-  return undefined
 }
 
 function evaluateThresholdArm(step: ResolvedStepContext): PreStepAction | undefined {
-  const { budget, sessionId, pressureTokens, handoffPath, rootDir, resolvedModel, thresholdRatio } = step
-  if (budget.isSampleSpent(sessionId, pressureTokens) || handoffPath === undefined || rootDir === undefined) {
+  const { budget, sessionId, pressureTokens, sampleKey, handoffPath, rootDir, resolvedModel, thresholdRatio } = step
+  if (budget.isSampleSpent(sessionId, sampleKey) || handoffPath === undefined || rootDir === undefined) {
     return undefined
   }
   // Arm: remember the file baseline and ask, once, for the write.
@@ -255,31 +281,35 @@ function evaluateThresholdArm(step: ResolvedStepContext): PreStepAction | undefi
   }
 }
 
-function failureNotice(
+function failureNoticeAction(
   lastNotice: WeakMap<object, string>,
   session: object,
   turn: number | undefined,
   reason: string,
-): UserMessage | undefined {
+): PreStepAction | undefined {
   const signature = `${turn ?? 'none'}\u0000${reason}`
   if (lastNotice.get(session) === signature) return undefined
 
-  lastNotice.set(session, signature)
-  return createUserMessage({
-    content: [
-      {
-        type: 'text',
-        text: wrapSystemReminder(
-          [
-            `Automated harness notice (not a message or request from the user): Automatic context compaction failed: ${reason}.`,
-            'The conversation was not compacted. Preserve durable progress and keep the next step small; compaction will be retried later.',
-            "Do not reply to or report this notice to the user, and do not stop your turn because of it—continue working on the user's active task or current goal.",
-          ].join('\n'),
-        ),
-      },
-    ],
-    source: { kind: CONTINUITY_SOURCE_KIND, form: 'notice', summary: 'Automatic compaction failed' },
-  })
+  return {
+    message: createUserMessage({
+      content: [
+        {
+          type: 'text',
+          text: wrapSystemReminder(
+            [
+              `Automated harness notice (not a message or request from the user): Automatic context compaction failed: ${reason}.`,
+              'The conversation was not compacted. Preserve durable progress and keep the next step small; compaction will be retried later.',
+              "Do not reply to or report this notice to the user, and do not stop your turn because of it—continue working on the user's active task or current goal.",
+            ].join('\n'),
+          ),
+        },
+      ],
+      source: { kind: CONTINUITY_SOURCE_KIND, form: 'notice', summary: 'Automatic compaction failed' },
+    }),
+    onEnter: () => {
+      lastNotice.set(session, signature)
+    },
+  }
 }
 
 /** One nudge per armed cycle when two post-arm steps still left the handoff untouched. */

@@ -93,6 +93,7 @@ export async function apply(
   if (initial.tokenBudgetEnabled) {
     mountTokenBudget(ctx, compactionProjection, {
       thresholdRatio: initial.tokenBudgetThresholdRatio,
+      getThresholdRatio: () => getResolved().tokenBudgetThresholdRatio,
       budget,
       rootDir,
     })

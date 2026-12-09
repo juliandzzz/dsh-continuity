@@ -286,12 +286,11 @@ async function executeCompactMaintenance(
       sourceCommandId: String(invocation.commandId),
     },
   )
-  // The manual cut consumes this pressure sample too, so the boundary does
-  // not immediately arm and re-cut the window it just opened. It also starts
-  // the passive context gauge over in the new window.
+  // Clear any pending arm and start the passive context gauge over in the new
+  // window; durable `lastCompactionSeq` in `continuityCompaction` gates the
+  // stale pre-compaction pressure sample until a new request settles.
   if (cut.compacted) {
-    const sample = tokenMeter.contextPressure(agent.session).pressureTokens
-    budget?.recordCut(sessionId, sample, true)
+    budget?.recordCut(sessionId, undefined, true)
   }
   return cut
 }

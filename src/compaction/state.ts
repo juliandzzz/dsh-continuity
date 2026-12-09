@@ -1,9 +1,10 @@
 /**
- * In-memory write-then-cut state shared by the automatic boundary and
- * the manual /compact command.
+ * In-memory transient state shared by the automatic boundary and the manual
+ * `/compact` command.
  *
- * Nothing here is persisted: a restarted host simply re-derives the boundary
- * from provider pressure and the handoff file on disk.
+ * Durable post-compaction sample freshness lives in `continuityCompaction`
+ * (`lastCompactionSeq` vs `lastUsageSeq`), so restarting the host after a cut
+ * never re-arms or re-gauges on stale pre-compaction provider pressure.
  */
 
 /** One pending write-then-cut cycle for a session. */
@@ -17,14 +18,14 @@ export interface ArmedState {
 }
 
 /**
- * Single invariant owner for per-session automatic/manual compaction state:
+ * Single invariant owner for per-session transient compaction boundary state:
  * - armed write-then-cut cycles,
- * - spent provider pressure samples (provider usage only moves when a request settles),
+ * - failed-cut sample keys (prevents retrying a failed cut on the same settled sample),
  * - highest 5% passive context gauge bucket notified in the current window.
  */
 export class CompactionBudgetState {
   readonly #armed = new Map<string, MutableArmedState>()
-  readonly #cutAtPressure = new Map<string, number>()
+  readonly #spentSample = new Map<string, string>()
   readonly #lastNotifiedBucket = new Map<string, number>()
 
   getArmed(sessionId: string): ArmedState | undefined {
@@ -59,19 +60,29 @@ export class CompactionBudgetState {
     }
   }
 
-  isSampleSpent(sessionId: string, pressureTokens: number): boolean {
-    return this.#cutAtPressure.get(sessionId) === pressureTokens
+  isSampleSpent(sessionId: string, sampleKey: string): boolean {
+    return this.#spentSample.get(sessionId) === sampleKey
   }
 
   clearSpentSample(sessionId: string): void {
-    this.#cutAtPressure.delete(sessionId)
+    this.#spentSample.delete(sessionId)
   }
 
-  /** Record a compaction cut attempt: disarm, spend the pressure sample, and reset gauge buckets on success. */
-  recordCut(sessionId: string, pressureTokens: number | undefined, compacted: boolean): void {
+  /**
+   * Record a compaction cut attempt:
+   * - always disarms any pending cycle;
+   * - on success, clears failed-cut markers and resets passive gauge buckets for the new window
+   *   (stale pre-compaction samples are gated durably by `continuityCompaction`);
+   * - on failure, spends the sample key so the same settled request does not retry in a loop.
+   */
+  recordCut(sessionId: string, sampleKey: string | undefined, compacted: boolean): void {
     this.#armed.delete(sessionId)
-    if (pressureTokens !== undefined) this.#cutAtPressure.set(sessionId, pressureTokens)
-    if (compacted) this.#lastNotifiedBucket.delete(sessionId)
+    if (compacted) {
+      this.#spentSample.delete(sessionId)
+      this.#lastNotifiedBucket.delete(sessionId)
+      return
+    }
+    if (sampleKey !== undefined) this.#spentSample.set(sessionId, sampleKey)
   }
 
   shouldNotifyBucket(sessionId: string, bucket: number): boolean {
@@ -84,7 +95,7 @@ export class CompactionBudgetState {
 
   forget(sessionId: string): void {
     this.#armed.delete(sessionId)
-    this.#cutAtPressure.delete(sessionId)
+    this.#spentSample.delete(sessionId)
     this.#lastNotifiedBucket.delete(sessionId)
   }
 }

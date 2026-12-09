@@ -14,6 +14,7 @@ import { SessionId, type SessionEvent, type Session } from '@deepseek-ai/dsh-ses
 import { createTestSession } from '../fixtures/test-session.js'
 import type { CommandInvocation } from '@deepseek-ai/dsh-commands'
 import { handoffPathForSession } from '../../src/compaction/handoff.js'
+import * as HistoryNotes from '../../src/index.js'
 import { isCompactCheckpointSource } from '../../src/source.js'
 import {
   setup,
@@ -93,7 +94,12 @@ interface BudgetHarness {
   readonly warns: string[]
   readonly streamRequests: number
   readonly handoffPath: string
+  /** Settle a new provider usage sample (appends an `assistant/message` carrying `usage`). */
   readonly setUsed: (tokens: number) => void
+  /** Update the mocked context window without settling a new usage request. */
+  readonly setWindow: (window: number | undefined) => void
+  /** Update the volatile `tokenBudget.thresholdRatio` live without restarting the plugin. */
+  readonly setThresholdRatio: (ratio: number) => Promise<void>
   readonly runStep: (
     turn?: number,
     step?: number,
@@ -133,7 +139,7 @@ let harnessSeq = 0
  */
 async function budgetSetup(options: BudgetOptions): Promise<BudgetHarness> {
   const id = `sess-budget-${++harnessSeq}`
-  const state = { used: options.used }
+  const state = { used: options.used, window: options.window, thresholdRatio: options.thresholdRatio }
   const reported = 'providerUsage' in options ? { tokens: options.providerUsage } : undefined
   const settle = (): number | undefined => (reported === undefined ? state.used : reported.tokens)
   const streamRequests = { count: 0 }
@@ -165,7 +171,7 @@ async function budgetSetup(options: BudgetOptions): Promise<BudgetHarness> {
       )
       context.provide('llm', {
         resolveModelInfo: async () =>
-          options.window === undefined ? { context: {} } : { context: { contextWindow: options.window } },
+          state.window === undefined ? { context: {} } : { context: { contextWindow: state.window } },
         stream: async function* () {
           streamRequests.count += 1
           yield { type: 'text-delta' as const, index: 0, text: handoffDocument('SYNTHESIZED') }
@@ -201,6 +207,9 @@ async function budgetSetup(options: BudgetOptions): Promise<BudgetHarness> {
         content: [{ type: 'text', text: 'Working.' }],
       }),
       stream: [],
+      ...(settle() === undefined
+        ? {}
+        : { usage: { inputTokens: settle()!, outputTokens: 1, totalTokens: settle()! + 1 } }),
     },
     { surfaceOp: 'append' },
   )
@@ -258,6 +267,37 @@ async function budgetSetup(options: BudgetOptions): Promise<BudgetHarness> {
     handoffPath,
     setUsed: tokens => {
       state.used = tokens
+      const settled = session.append(
+        'assistant/message',
+        {
+          turn: 2,
+          step: 1,
+          message: createAssistantMessage({
+            source: { provider: 'test', model: 'test-model' },
+            content: [{ type: 'text', text: 'Settled.' }],
+          }),
+          stream: [],
+          usage: { inputTokens: tokens, outputTokens: 1, totalTokens: tokens + 1 },
+        },
+        { surfaceOp: 'append' },
+      )
+      publish(ctx, session, settled)
+    },
+    setWindow: window => {
+      state.window = window
+    },
+    setThresholdRatio: async ratio => {
+      state.thresholdRatio = ratio
+      const [fiber] = ctx.registry.get(HistoryNotes)?.fibers ?? []
+      if (!fiber) throw new Error('expected HistoryNotes child fiber')
+      const raw = (fiber.rawConfig ?? {}) as Record<string, unknown>
+      await fiber.update(
+        {
+          ...raw,
+          tokenBudget: { ...(raw.tokenBudget as Record<string, unknown>), thresholdRatio: ratio },
+        },
+        true,
+      )
     },
     runStep,
     writeHandoff,
@@ -686,12 +726,20 @@ describe('passive context gauge', () => {
     expect(contentText(arm[1]!)).not.toContain('Context meter:')
     expect(contentText(arm[1]!)).not.toContain('auto-compact triggers at')
 
-    // A pending cycle wins even when pressure drops back below the threshold.
+    // While armed at the threshold, waiting steps stay silent on the passive gauge.
     const armed = await budgetSetup({ used: 160_000, window: 200_000 })
     await armed.runStep()
-    armed.setUsed(25_000)
+    armed.setUsed(165_000)
     const waiting = enteredMessages((await armed.runStep(2, 2)).decision)
     expect(waiting).toHaveLength(1)
+
+    // If fresh pressure genuinely drops below the threshold (e.g. model window grew),
+    // the pending arm disarms instead of cutting a low-usage window.
+    armed.setUsed(15_000)
+    armed.writeHandoff(handoffDocument('LOW-AFTER-ARM'))
+    const disarmed = enteredMessages((await armed.runStep(2, 3)).decision)
+    expect(disarmed).toHaveLength(1)
+    expect(summaries(armed.session)).toHaveLength(0)
   })
 
   it('resets after an automatic cut so the new window notifies again', async () => {
@@ -710,17 +758,39 @@ describe('passive context gauge', () => {
     expectGauge(renewed[1]!, 11, '22k')
   })
 
-  it('resets after a manual /compact so the new window notifies again', async () => {
-    const harness = await budgetSetup({ used: 20_000, window: 200_000 })
-    expect(enteredMessages((await harness.runStep()).decision)).toHaveLength(2)
+  it('suppresses stale pre-compaction pressure after manual /compact --now and notifies once fresh usage settles', async () => {
+    const harness = await budgetSetup({ used: 26_000, window: 200_000 })
+    expectGauge(enteredMessages((await harness.runStep()).decision)[1]!, 13, '26k')
 
     harness.writeHandoff(handoffDocument('MANUAL-GAUGE'))
-    expect((await harness.runCompactCommand()).kind).toBe('success')
+    expect((await harness.runCompactCommand(' --now')).kind).toBe('success')
 
+    // Step 1 of the new window: no new LLM request has settled yet, so
+    // tokenMeter.contextPressure() still returns the stale 26k (13%).
+    // The gauge MUST stay silent and MUST NOT poison bucket 2.
+    expect(enteredMessages((await harness.runStep(3, 1)).decision)).toHaveLength(1)
+
+    // Once a post-compaction request settles at 2% (4k), stay silent.
+    harness.setUsed(4_000)
+    expect(enteredMessages((await harness.runStep(3, 2)).decision)).toHaveLength(1)
+
+    // Once the new window legitimately reaches 11% (22k), bucket 2 notifies cleanly.
     harness.setUsed(22_000)
-    const renewed = enteredMessages((await harness.runStep(3, 1)).decision)
+    const renewed = enteredMessages((await harness.runStep(3, 3)).decision)
     expect(renewed).toHaveLength(2)
     expectGauge(renewed[1]!, 11, '22k')
+  })
+
+  it('applies .volatile() tokenBudget.thresholdRatio updates live without reloading', async () => {
+    const harness = await budgetSetup({ used: 80_000, window: 200_000, thresholdRatio: 0.8 })
+    const below = enteredMessages((await harness.runStep()).decision)
+    expect(below).toHaveLength(2)
+    expect(contentText(below[1]!)).toContain('Context meter: 40%')
+
+    await harness.setThresholdRatio(0.4)
+    const armed = enteredMessages((await harness.runStep(2, 2)).decision)
+    expect(armed).toHaveLength(2)
+    expect(contentText(armed[1]!)).toContain('Context usage is at 40%, at the 40% compaction threshold')
   })
 
   it('forgets the gauge bucket when the session is disposed', async () => {
