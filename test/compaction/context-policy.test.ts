@@ -612,6 +612,9 @@ describe('write-then-cut compaction boundary', () => {
     expect(reminder).toContain('Never split them across steps')
     expect(reminder).toContain('reading does not trigger compaction')
     expect(reminder).toContain('Replace the entire mutable block above `## User Requirements (Verbatim)` in one edit')
+    expect(reminder).toContain(
+      '`## Settled Decisions & Dead Ends` recording each still-binding choice or ruled-out path with its **why** / evidence',
+    )
     expect(reminder).toContain('delete finished tasks, superseded check results')
     expect(reminder).toContain('byte-for-byte untouched')
     expect(reminder).toContain('compacts the window automatically')

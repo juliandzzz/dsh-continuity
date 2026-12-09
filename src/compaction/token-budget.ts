@@ -362,12 +362,12 @@ function armNotice(path: string, exists: boolean, atPressurePercent: number, thr
     lines.push(
       '- Finish ALL handoff updates in this single step. Never split them across steps (for example, editing one section now and planning the rest for a later step): the cut runs before your next step and would carry the half-updated file.',
       '- If you cannot recall the current content, read the file in this step (reading does not trigger compaction), then complete every edit in the very next step.',
-      '- Replace the entire mutable block above `## User Requirements (Verbatim)` in one edit as a fresh cold-start brief for only the remaining work (`## Context & Goal` written like a technical-paper abstract for the active task, `## Anchors & Live State`, optional `## Settled Decisions & Dead Ends`, `## Next Steps`)—delete finished tasks, superseded check results, and anything already visible in code, git, or `history`.',
+      '- Replace the entire mutable block above `## User Requirements (Verbatim)` in one edit as a fresh cold-start brief for only the remaining work (`## Context & Goal` written like a technical-paper abstract for the active task, `## Anchors & Live State`, `## Settled Decisions & Dead Ends` recording each still-binding choice or ruled-out path with its **why** / evidence, `## Next Steps`)—delete finished tasks, superseded check results, and anything already visible in code, git, or `history`.',
       '- `## User Requirements (Verbatim)` is populated automatically by the plugin with incoming user and parent-agent messages: do NOT transcribe new messages into it; keep active entries byte-for-byte untouched and prune only completed or obsolete ones.',
     )
   } else {
     lines.push(
-      '- The file does not exist yet: create it in one write as a cold-start brief for only the remaining work (`## Context & Goal` written like a technical-paper abstract for the active task, `## Anchors & Live State`, optional `## Settled Decisions & Dead Ends`, `## Next Steps`, and `## User Requirements (Verbatim)` last).',
+      '- The file does not exist yet: create it in one write as a cold-start brief for only the remaining work (`## Context & Goal` written like a technical-paper abstract for the active task, `## Anchors & Live State`, `## Settled Decisions & Dead Ends` recording each still-binding choice or ruled-out path with its **why** / evidence, `## Next Steps`, and `## User Requirements (Verbatim)` last).',
       '- Keep the mutable sections contiguous at the top and copy only the currently active user task and explicit constraints verbatim at the bottom.',
     )
   }

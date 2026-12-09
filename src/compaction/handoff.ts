@@ -33,6 +33,8 @@ export const INITIAL_HANDOFF_TEMPLATE = [
   '',
   '## Anchors & Live State',
   '',
+  '## Settled Decisions & Dead Ends',
+  '',
   '## Next Steps',
   '',
   VERBATIM_SECTION_HEADING,

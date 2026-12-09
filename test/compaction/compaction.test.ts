@@ -519,6 +519,8 @@ describe('handoff system prompt section', () => {
     expect(section!.text).toContain('point to `history`')
     expect(section!.text).toContain('Exact starting paths (with host for remote files)')
     expect(section!.text).toContain('run no fresh checks while updating')
+    expect(section!.text).toContain('Code and git record *what* changed, not *why*.')
+    expect(section!.text).toContain('decision / dead end — why (rationale, tradeoff, or concrete evidence)')
     expect(section!.text).toContain('### Update Rules')
     expect(section!.text).toContain('Rewrite the mutable block fresh')
     expect(section!.text).toContain(

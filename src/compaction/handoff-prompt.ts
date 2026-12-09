@@ -27,7 +27,7 @@ export function renderHandoffSystemPrompt(path: string): string {
     '   - Exact starting paths (with host for remote files) and symbols the next steps actually touch.',
     '   - Only live or external state not obvious from reading one file: uncommitted diffs, running jobs or subagents, remote drift, or the latest still-relevant check observed in this window (run no fresh checks while updating).',
     '3. `## Settled Decisions & Dead Ends` *(omit if none)*',
-    '   - Non-derivable design choices, hard constraints, or failed approaches that still bind the remaining work so a fresh agent does not re-litigate or retry them.',
+    '   - Code and git record *what* changed, not *why*. Record non-derivable design choices, hard constraints, and ruled-out paths that still bind the remaining work as `decision / dead end — why (rationale, tradeoff, or concrete evidence)` so a fresh agent knows both what not to retry and when a premise has changed.',
     '4. `## Next Steps`',
     '   - Concrete, ordered actions to execute immediately on resume.',
     '5. `## User Requirements (Verbatim)`',

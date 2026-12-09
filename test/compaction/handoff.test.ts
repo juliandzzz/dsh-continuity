@@ -107,6 +107,7 @@ describe('session handoff documents', () => {
     expect(first.created).toBe(true)
     expect(first.mtimeMs).toBeGreaterThan(0)
     expect(readFileSync(path, 'utf8')).toBe(INITIAL_HANDOFF_TEMPLATE)
+    expect(INITIAL_HANDOFF_TEMPLATE).toContain('## Settled Decisions & Dead Ends')
 
     writeFileSync(path, '## Context & Goal\n\nCustom state.\n', 'utf8')
     const second = ensureHandoffFile(path)

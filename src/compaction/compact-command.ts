@@ -151,9 +151,9 @@ export function buildManualCompactHandoffPrompt(options: {
     lines.push(
       '',
       '### Rules for This Handoff',
-      '- Retain every fact, exact file path/symbol anchor, settled decision, environment detail, and still-active constraint from the prior conversation that is relevant to the upcoming user message (plus any uncommitted diffs, running jobs, or side effects that still affect the workspace).',
+      '- Retain every fact, exact file path/symbol anchor, settled decision or ruled-out path **with its rationale/evidence (why)**, environment detail, and still-active constraint from the prior conversation that is relevant to the upcoming user message (plus any uncommitted diffs, running jobs, or side effects that still affect the workspace).',
       '- Aggressively drop prior conversation details, completed tasks, and old requirements that are unrelated to the upcoming user message.',
-      '- Use the standard cold-start sections: `## Context & Goal`, `## Anchors & Live State`, optional `## Settled Decisions & Dead Ends`, `## Next Steps`, and `## User Requirements (Verbatim)` last (keep only still-binding standing constraints from earlier turns; do NOT copy the upcoming user message here because the plugin appends it verbatim when delivered).',
+      '- Use the standard cold-start sections: `## Context & Goal`, `## Anchors & Live State`, `## Settled Decisions & Dead Ends` (each still-binding choice or dead end paired with its **why** / evidence; omit only if none), `## Next Steps`, and `## User Requirements (Verbatim)` last (keep only still-binding standing constraints from earlier turns; do NOT copy the upcoming user message here because the plugin appends it verbatim when delivered).',
       '- Do NOT answer or execute the upcoming user message.',
     )
   } else {
@@ -162,7 +162,7 @@ export function buildManualCompactHandoffPrompt(options: {
       `Produce the complete, updated Markdown content for \`${options.handoffPath}\` as a cold-start brief for a future agent resuming only the remaining unfinished work.`,
       '',
       '### Rules for This Handoff',
-      '- Follow the standard cold-start sections: `## Context & Goal`, `## Anchors & Live State`, optional `## Settled Decisions & Dead Ends`, `## Next Steps`, and `## User Requirements (Verbatim)` last.',
+      '- Follow the standard cold-start sections: `## Context & Goal`, `## Anchors & Live State`, `## Settled Decisions & Dead Ends` (record each still-binding choice or ruled-out path with its **why** / concrete evidence; omit only if none), `## Next Steps`, and `## User Requirements (Verbatim)` last.',
       '- Prune completed tasks, dead jobs, and superseded checks; keep only unfinished work, still-relevant uncommitted/undeployed side effects, and exact starting anchors.',
       '- Keep the `## User Requirements (Verbatim)` heading last, retain only still-active requirements and standing constraints byte-for-byte, and prune completed or obsolete entries (leave the section empty if all tasks are complete and record a concise one-line workspace state summary above).',
     )
