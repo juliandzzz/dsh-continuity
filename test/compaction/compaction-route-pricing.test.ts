@@ -103,7 +103,7 @@ it('accepts a pointer window after removing an image priced under the current ro
   writeHandoff(handoffPath, handoffDocument())
   const result = await compactSession(
     projection,
-    { tokenMeter: meter, sessionProjections: ctx.sessionProjections },
+    { tokenMeter: meter, sessionData: ctx.sessionData, sessionProjections: ctx.sessionProjections },
     agent,
     {
       modelSelection: testModelSelection,
@@ -166,7 +166,7 @@ it('rejects a pointer window that exceeds the newly selected model capacity', as
 
   const result = await compactSession(
     projection,
-    { tokenMeter: meter, sessionProjections: ctx.sessionProjections },
+    { tokenMeter: meter, sessionData: ctx.sessionData, sessionProjections: ctx.sessionProjections },
     agent,
     {
       modelSelection: nextModel,

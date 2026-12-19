@@ -275,7 +275,11 @@ async function executeCompactMaintenance(
   budget?.disarm(sessionId)
   const cut = await compactSession(
     projection,
-    { tokenMeter, sessionProjections: executionCtx.sessionProjections },
+    {
+      tokenMeter,
+      sessionData: executionCtx.sessionData,
+      sessionProjections: executionCtx.sessionProjections,
+    },
     agent,
     {
       ...model.value,

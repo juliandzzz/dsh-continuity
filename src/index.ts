@@ -56,7 +56,7 @@ export {
 } from './history/private-state.js'
 
 export const name = 'dsh-continuity'
-export const inject = ['tools', 'systemPrompt', 'sessionProjections'] as const
+export const inject = ['tools', 'systemPrompt', 'sessionData', 'sessionProjections'] as const
 export { Config }
 
 export async function apply(

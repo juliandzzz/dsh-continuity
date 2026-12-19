@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { createTestSession as createSession } from '../fixtures/test-session.js'
+import { createTestSession as createSession, TestSessionDataService } from '../fixtures/test-session.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -33,6 +33,7 @@ describe('Memory Guidance: Stable System Prompt Ownership', () => {
     const { rootDir: _, ...restConfig } = config
     const ctx = new Context()
     onTempCleanup(() => ctx.fiber.dispose())
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

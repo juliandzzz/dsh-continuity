@@ -21,7 +21,7 @@ import {
   type SessionSeq,
   type SurfaceIntent,
 } from '@deepseek-ai/dsh-session'
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { ArraySessionData, type SessionDataService } from '@deepseek-ai/dsh-session-data'
 import { Session as SessionImpl } from '@deepseek-ai/dsh-session-store'
 import type { SessionProjectionMap, SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import type {} from '../dsh-events.js'
@@ -41,7 +41,8 @@ export type CompactResult =
   | { readonly compacted: false; readonly reason: string }
 
 export interface CompactionServices {
-  readonly sessionProjections: Pick<SessionProjectionRegistry, 'snapshot'>
+  readonly sessionData: SessionDataService
+  readonly sessionProjections: Pick<SessionProjectionRegistry, 'getProjections'>
   readonly tokenMeter: {
     measure(
       session: Session,
@@ -107,7 +108,7 @@ export async function compactSession(
   }
 
   const session = agent.session
-  const { windows } = projection.stateOf(session)
+  const { windows, loadedSkills } = projection.stateOf(session)
   const entries = options.entries ?? buildEntries(session, surfaceEvents(session))
 
   const replacementStartIndex = findCompactionReplacementStart(entries)
@@ -134,8 +135,9 @@ export async function compactSession(
   const clock: CompactionClock = { startedAt, commitStartedAt: Date.now() }
 
   const todoKey = 'todos' as keyof SessionProjectionMap
-  const snapshot = services.sessionProjections.snapshot(session, [todoKey]).values as Record<string, unknown>
-  const result = commitCompaction(session, entries, { handoff, windows, compactionId }, startEvent, {
+  const snapshot = services.sessionProjections.getProjections(session, [todoKey]).values as Record<string, unknown>
+  const result = commitCompaction(session, entries, { handoff, windows, loadedSkills, compactionId }, startEvent, {
+    sessionData: services.sessionData,
     tokenMeter: services.tokenMeter,
     contextWindow: options.contextWindow,
     replacementStartIndex,
@@ -183,10 +185,12 @@ interface HandoffSnapshot {
 interface CompactionInput {
   readonly handoff: HandoffSnapshot
   readonly windows: readonly CompactionWindow[]
+  readonly loadedSkills: readonly string[]
   readonly compactionId: string
 }
 
 interface CommitOptions {
+  readonly sessionData: CompactionServices['sessionData']
   readonly tokenMeter: CompactionServices['tokenMeter']
   readonly contextWindow: number
   readonly replacementStartIndex: number
@@ -211,13 +215,14 @@ function commitCompaction(
   startEvent: SessionEvent<'compaction/start'>,
   options: CommitOptions,
 ): Result<CompactCommitDetails> {
-  const { tokenMeter, contextWindow, replacementStartIndex, route, todos } = options
-  const { handoff, windows } = input
+  const { sessionData, tokenMeter, contextWindow, replacementStartIndex, route, todos } = options
+  const { handoff, windows, loadedSkills } = input
   const shadowedEntries = entries.slice(replacementStartIndex)
 
   const message = buildCompactionMessage(
     handoff,
     windows,
+    loadedSkills,
     shadowedEntries,
     todos,
     input.compactionId,
@@ -225,7 +230,7 @@ function commitCompaction(
   )
   if (!message.ok) return message
 
-  const capacity = ensureCheckpointFits(session, entries, message.value, tokenMeter, route, contextWindow)
+  const capacity = ensureCheckpointFits(session, entries, message.value, sessionData, tokenMeter, route, contextWindow)
   if (!capacity.ok) return capacity
 
   const shadowedTokens = estimateMessages(
@@ -274,6 +279,7 @@ function commitCompaction(
 function buildCompactionMessage(
   handoff: HandoffSnapshot,
   windows: readonly CompactionWindow[],
+  loadedSkills: readonly string[],
   shadowedEntries: readonly SurfaceEntry[],
   todos: unknown,
   compactionId: string,
@@ -290,6 +296,11 @@ function buildCompactionMessage(
     '## Required First Step',
     `Before planning, answering, or modifying any files, read \`${handoff.path}\` to restore the active goal, explicit user constraints, and starting anchors.`,
     `Keep maintaining \`${handoff.path}\` as a cold-start brief for only the remaining work: rewrite the mutable block fresh as state shifts and delete finished or superseded details.`,
+    ...(loadedSkills.length === 0
+      ? []
+      : [
+          `Reload any previously loaded skills that still match the remaining work (${formatSkillNames(loadedSkills)}) via \`skill\`.`,
+        ]),
   ]
 
   const warning = handoffWarning(handoff, start, end)
@@ -307,6 +318,9 @@ function buildCompactionMessage(
     '## Host State',
     `- Todos: ${formatTodos(todos)}`,
     '- Goal: Call `get_goal` if you need to check or update the session goal.',
+    loadedSkills.length === 0
+      ? '- Skills: Previously loaded skill instructions were compacted; call `skill` for any skill matching the remaining work.'
+      : `- Skills: Previously loaded in this session: ${formatSkillNames(loadedSkills)} (instructions compacted). Call \`skill\` to reload any matching the remaining work.`,
   ]
 
   const blocks: { kind: CompactionBlockKind; content: ContentBlock }[] = [
@@ -337,10 +351,15 @@ function formatTodos(todos: unknown): string {
   return JSON.stringify(todos)
 }
 
+function formatSkillNames(skills: readonly string[]): string {
+  return skills.map(name => `\`${name}\``).join(', ')
+}
+
 function ensureCheckpointFits(
   session: Session,
   entries: readonly SurfaceEntry[],
   checkpoint: UserMessage,
+  sessionData: CompactionServices['sessionData'],
   tokenMeter: CompactionServices['tokenMeter'],
   route: Readonly<ModelSelection>,
   contextWindow: number,
@@ -355,7 +374,10 @@ function ensureCheckpointFits(
 
   // In-memory, unpublished Session: nothing is stored or announced.
   const preview = SessionImpl.fromData(
-    new ArraySessionData(checkSessionLog(session.id, buildSessionHeader(session.id), undefined, undefined, 'snapshot')),
+    new ArraySessionData(
+      checkSessionLog(session.id, buildSessionHeader(session.id), undefined, undefined, 'snapshot'),
+      sessionData,
+    ),
     { mode: 'create' },
   )
   const head = entries[0]?.event

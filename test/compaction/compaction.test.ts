@@ -360,9 +360,96 @@ describe('handoff cut', () => {
     expect(text).not.toContain('WARNING')
     expect(text).toContain('\n\n## History Index')
     expect(text).toContain('\n\n## Host State')
+    expect(text).toContain(
+      '- Skills: Previously loaded skill instructions were compacted; call `skill` for any skill matching the remaining work.',
+    )
     expect(text).not.toContain('Build the parser for replacement-marker.')
     expect(replacement.content).toHaveLength(COMPACTION_BLOCK_KINDS.length)
     expect((replacement.source as { blockKinds?: readonly string[] }).blockKinds).toEqual(COMPACTION_BLOCK_KINDS)
+  })
+
+  it('lists previously loaded skills from user invocations, direct tool results, and PTC dispatches', async () => {
+    const harness = await compactionHarness({ id: 'cut-loaded-skills' })
+    writeHandoff(harness.handoffPath, handoffDoc('skills-marker'))
+
+    harness.session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: '<skill_content name="agent-coordination">...</skill_content>' }],
+        source: { kind: 'skill-invocation', name: 'agent-coordination', form: 'instructions' } as never,
+      }),
+      { surfaceOp: 'append' },
+    )
+    harness.session.append(
+      'tool/result',
+      {
+        turn: 1,
+        step: 1,
+        message: {
+          role: 'tool',
+          id: 'tr-skill-ok' as never,
+          toolCallId: 'tc-skill-ok' as never,
+          source: { kind: 'tool' } as never,
+          content: [{ type: 'text', text: '<skill_content name="research">\nbody\n</skill_content>' }],
+        },
+      } as never,
+      { surfaceOp: 'append' },
+    )
+    harness.session.append(
+      'tool/result',
+      {
+        turn: 1,
+        step: 1,
+        message: {
+          role: 'tool',
+          id: 'tr-skill-err' as never,
+          toolCallId: 'tc-skill-err' as never,
+          isError: true,
+          source: { kind: 'tool' } as never,
+          content: [{ type: 'text', text: '<skill_content name="failed-skill">err</skill_content>' }],
+        },
+      } as never,
+      { surfaceOp: 'append' },
+    )
+    const appendRaw = harness.session.append.bind(harness.session) as (type: string, data: unknown) => void
+    appendRaw('tool/ptc-dispatch', {
+      parentCallId: 'ptc-1',
+      subCallId: 'sub-1',
+      name: 'skill',
+      arguments: { name: 'rust-skills' },
+      isError: false,
+      content: [],
+    })
+    appendRaw('tool/ptc-dispatch', {
+      parentCallId: 'ptc-1',
+      subCallId: 'sub-2',
+      name: 'skill',
+      arguments: { name: 'agent-coordination' },
+      isError: false,
+      content: [],
+    })
+    appendRaw('tool/ptc-dispatch', {
+      parentCallId: 'ptc-1',
+      subCallId: 'sub-3',
+      name: 'skill',
+      arguments: { name: 'bad-ptc-skill' },
+      isError: true,
+      content: [],
+    })
+
+    await harness.compact()
+
+    const state = harness.projection.stateOf(harness.session)
+    expect(state.loadedSkills).toEqual(['agent-coordination', 'research', 'rust-skills'])
+    const text = contentText(checkpointMessage(harness.session))
+    expect(text).toContain(
+      'Reload any previously loaded skills that still match the remaining work (`agent-coordination`, `research`, `rust-skills`) via `skill`.',
+    )
+    expect(text).toContain(
+      '- Skills: Previously loaded in this session: `agent-coordination`, `research`, `rust-skills` (instructions compacted). Call `skill` to reload any matching the remaining work.',
+    )
+    expect(text).not.toContain('failed-skill')
+    expect(text).not.toContain('bad-ptc-skill')
   })
 
   it('refuses to commit when the compacted surface exceeds the context window', async () => {
@@ -389,7 +476,7 @@ describe('handoff cut', () => {
 
     const summaryEvent = summaryOf(harness.session)
     const state = harness.projection.stateOf(harness.session)
-    expect(compactionProjectionDefinition.stateVersion).toBe(10)
+    expect(compactionProjectionDefinition.stateVersion).toBe(11)
     expect(state.windows).toEqual([
       {
         seq: summaryEvent.seq,
@@ -413,7 +500,7 @@ describe('handoff cut', () => {
     const emptySnapshotServices = {
       ...baseServices,
       sessionProjections: {
-        snapshot: () => ({ asOfSeq: 0 as never, values: { todos: [] } as never }),
+        getProjections: () => ({ asOfSeq: 0 as never, values: { todos: [] } as never, meta: {} }),
       },
     }
 
@@ -432,9 +519,10 @@ describe('handoff cut', () => {
     const populatedSnapshotServices = {
       ...baseServices,
       sessionProjections: {
-        snapshot: () => ({
+        getProjections: () => ({
           asOfSeq: 0 as never,
           values: { todos: [{ content: 'Ship fix', status: 'in_progress' }] } as never,
+          meta: {},
         }),
       },
     }
@@ -464,9 +552,11 @@ describe('handoff cut', () => {
       ],
       lastCompactionSeq: 5,
       lastUsageSeq: 7,
+      loadedSkills: ['agent-coordination'],
     })
     expect(valid.modelSelection).toEqual({ provider: 'openai', model: 'gpt-5', reasoningEffort: 'high' })
     expect(valid.windows).toHaveLength(1)
+    expect(valid.loadedSkills).toEqual(['agent-coordination'])
 
     expect(
       compactionProjectionDefinition.stateSchema.safeParse({

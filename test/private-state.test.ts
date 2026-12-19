@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { type Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { createTestSession as createSession } from './fixtures/test-session.js'
+import { createTestSession as createSession, TestSessionDataService } from './fixtures/test-session.js'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -22,6 +22,7 @@ describe('Private-State Policy & Lifecycle Invariants', () => {
     const { rootDir: _, ...restConfig } = config
     const ctx = new Context()
     onTempCleanup(() => ctx.fiber.dispose())
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt, systemPromptOptions)
     await ctx.plugin(ToolRuntime)

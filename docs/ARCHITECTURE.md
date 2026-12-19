@@ -43,7 +43,7 @@ Rust Native Engine (crates/continuity -> lib/continuity.node)
 | `src/compaction/handoff-prompt.ts` | System-prompt section (`continuity:handoff`) defining the 5-section cold-start handoff format. |
 | `src/compaction/checkpoint-history.ts` | Deterministic `HISTORY INDEX` pointer renderer for delivered compaction windows. |
 | `src/compaction/state.ts` | Encapsulated per-session transient boundary state (`CompactionBudgetState`: armed cycle, failed-cut sample keys, notified gauge buckets). |
-| `src/compaction/compaction-projection.ts` | Session projection (`continuityCompaction`) tracking `modelSelection`, compacted window metadata, and durable compaction/usage causality (`lastCompactionSeq`, `lastUsageSeq`). |
+| `src/compaction/compaction-projection.ts` | Session projection (`continuityCompaction`) tracking `modelSelection`, compacted window metadata, durable compaction/usage causality (`lastCompactionSeq`, `lastUsageSeq`), and session `loadedSkills`. |
 | `src/history/` | `recorder.ts`, `log-reader.ts`, `history-event.ts`, `history-tools.ts`, `private-state.ts`. |
 | `src/memory/llm.ts`, `json-repair.ts` | Shared `ctx.llm.stream` runner (`streamBlocks`, `completeWithStructuredTool`), JSON extraction/repair, model catalog listing, route resolution, RPM limiter. |
 | `src/memory/extractor.ts` | Single prefix-cached post-turn extraction into `daily/YYYY-MM-DD/<topic>` cards. |

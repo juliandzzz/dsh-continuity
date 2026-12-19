@@ -4,6 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { TestSessionDataService } from '../fixtures/test-session.js'
 import {
   DEFAULT_LIST_CHARS,
   DEFAULT_LIST_ITEMS,
@@ -358,6 +359,7 @@ describe('history tool composable interface', () => {
 
   it('reports renderer failures as errors instead of empty results', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

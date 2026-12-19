@@ -4,7 +4,7 @@ import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { createTestSession } from '../fixtures/test-session.js'
+import { createTestSession, TestSessionDataService } from '../fixtures/test-session.js'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
@@ -348,6 +348,7 @@ describe('history recording and tools', () => {
     // must continue the window counter from the store.
     const second = new Context()
     onTempCleanup(() => second.fiber.dispose())
+    await second.plugin(TestSessionDataService)
     await second.plugin(SessionProjectionRegistry)
     await second.plugin(SystemPrompt)
     await second.plugin(ToolRuntime)
@@ -629,6 +630,7 @@ describe('history search modes', () => {
       async flush() {},
     }
     ctx.provide('sessionPersistence', sqliteLikePersistence as never)
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

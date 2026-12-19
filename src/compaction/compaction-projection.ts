@@ -31,6 +31,8 @@ export interface CompactionProjectionState {
   readonly lastCompactionSeq: number | null
   /** Seq of the most recent assistant settlement carrying provider usage, or `null` if none. */
   readonly lastUsageSeq: number | null
+  /** Unique skill names successfully loaded in this session, in first-seen order. */
+  readonly loadedSkills: readonly string[]
 }
 
 /**
@@ -58,17 +60,24 @@ export function pressureSampleKey(state: CompactionProjectionState, pressureToke
 /** Keep model selection, delivered window metadata, and durable compaction/usage causality. */
 export const compactionProjectionDefinition = {
   key: 'continuityCompaction',
-  stateVersion: 10,
+  stateVersion: 11,
   stateSchema: createStateSchema(),
   init: (): CompactionProjectionState => ({
     modelSelection: null,
     windows: [],
     lastCompactionSeq: null,
     lastUsageSeq: null,
+    loadedSkills: [],
   }),
   apply(state: CompactionProjectionState, event: SessionEvent): CompactionProjectionState {
     if (event.type === 'model/selection') return { ...state, modelSelection: event.data }
     if (hasProviderUsage(event)) return { ...state, lastUsageSeq: Number(event.seq) }
+    const loadedSkill = extractLoadedSkill(event)
+    if (loadedSkill !== undefined) {
+      return state.loadedSkills.includes(loadedSkill)
+        ? state
+        : { ...state, loadedSkills: [...state.loadedSkills, loadedSkill] }
+    }
     if (event.type !== 'compaction/summary') return state
     const lastCompactionSeq = Number(event.seq)
     if (!isCheckpointSummary(event)) return { ...state, lastCompactionSeq }
@@ -101,6 +110,7 @@ function createStateSchema(): z.ZodType<CompactionProjectionState> {
     windows: z.array(windowSchema),
     lastCompactionSeq: z.int().nonnegative().nullable(),
     lastUsageSeq: z.int().nonnegative().nullable(),
+    loadedSkills: z.array(z.string()),
   })
 }
 
@@ -131,4 +141,46 @@ function windowOf(summary: SummaryEvent): CompactionWindow {
       shadowedTokenCount: summary.data.shadowedTokenCount,
     },
   }
+}
+
+const SKILL_CONTENT_OPEN = /^<skill_content\s+name="([^"]+)">/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function decodeXmlAttr(value: string): string {
+  return value.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+}
+
+function extractLoadedSkill(event: SessionEvent): string | undefined {
+  if (event.type === 'user/message') {
+    const source: unknown = event.data.source
+    if (isRecord(source) && source.kind === 'skill-invocation' && typeof source.name === 'string') {
+      const name = source.name.trim()
+      return name.length > 0 ? name : undefined
+    }
+    return undefined
+  }
+  if (event.type === 'tool/result') {
+    if (event.data.error !== undefined || event.data.message.isError === true) return undefined
+    for (const block of event.data.message.content) {
+      if (block.type !== 'text') continue
+      const match = SKILL_CONTENT_OPEN.exec(block.text.trimStart())
+      if (match?.[1] !== undefined) {
+        const name = decodeXmlAttr(match[1]).trim()
+        if (name.length > 0) return name
+      }
+    }
+    return undefined
+  }
+  const raw = event as { readonly type: string; readonly data: unknown }
+  if (raw.type === 'tool/ptc-dispatch' && isRecord(raw.data)) {
+    if (raw.data.name !== 'skill' || raw.data.isError === true) return undefined
+    if (isRecord(raw.data.arguments) && typeof raw.data.arguments.name === 'string') {
+      const name = raw.data.arguments.name.trim()
+      return name.length > 0 ? name : undefined
+    }
+  }
+  return undefined
 }

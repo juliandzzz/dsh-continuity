@@ -9,6 +9,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import type { NativeIndexStatus, NativeContinuityEngineLike } from '../../src/native-engine.js'
 import * as HistoryNotes from '../../src/index.js'
+import { TestSessionDataService } from '../fixtures/test-session.js'
 
 const dirs: string[] = []
 
@@ -35,6 +36,7 @@ type MaintenanceEngineStub = Pick<
 
 async function applyWithMock(dir: string, mockEngine: MaintenanceEngineStub): Promise<Context> {
   const ctx = new Context()
+  await ctx.plugin(TestSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)

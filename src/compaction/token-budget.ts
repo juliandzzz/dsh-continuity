@@ -212,13 +212,18 @@ async function evaluateArmedStep(step: ResolvedStepContext, armed: ArmedState): 
 
     // Why before `next()`: downstream `agent/pre-step` listeners inspect the
     // compacted surface to re-inject baseline instructions/runtime/awareness.
-    const result = await compactSession(projection, { tokenMeter, sessionProjections: ctx.sessionProjections }, agent, {
-      ...resolvedModel,
-      signal,
-      turn,
-      handoffUpdated: updated,
-      ...(rootDir === undefined ? {} : { rootDir }),
-    })
+    const result = await compactSession(
+      projection,
+      { tokenMeter, sessionData: ctx.sessionData, sessionProjections: ctx.sessionProjections },
+      agent,
+      {
+        ...resolvedModel,
+        signal,
+        turn,
+        handoffUpdated: updated,
+        ...(rootDir === undefined ? {} : { rootDir }),
+      },
+    )
     budget.recordCut(sessionId, sampleKey, result.compacted)
     if (result.compacted) {
       lastFailureNotice.delete(agent.session)

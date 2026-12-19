@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { createTestSession, forkTestSession } from '../fixtures/test-session.js'
+import { createTestSession, forkTestSession, TestSessionDataService } from '../fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import {
   MEMORY_AWARENESS_SECTION,
@@ -14,6 +14,7 @@ import {
 describe('memory awareness session projection', () => {
   it('retains prior injection after replacement, restore, and fork', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
     const session = createTestSession(SessionId('memory-awareness-parent'))
@@ -54,6 +55,7 @@ describe('memory awareness session projection', () => {
 
   it('resets after a compaction that shadows the awareness message', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
     const session = createTestSession(SessionId('awareness-shadowed'))
@@ -85,6 +87,7 @@ describe('memory awareness session projection', () => {
 
   it('keeps an awareness message that the compaction does not shadow', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
     const session = createTestSession(SessionId('awareness-unshadowed'))
@@ -113,6 +116,7 @@ describe('memory awareness session projection', () => {
   })
   it('reinjects once in the window a compaction opened', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
     const session = createTestSession(SessionId('awareness-reinject'))
@@ -171,6 +175,7 @@ describe('memory awareness session projection', () => {
 
   it('does not request awareness again after restoring a session', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await ctx.sessionProjections.register(memoryAwarenessProjectionDefinition)
     const original = createTestSession(SessionId('awareness-before-restore'))

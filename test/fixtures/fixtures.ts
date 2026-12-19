@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { type Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId, createToolResultMessage, createUserMessage, type Message } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { createTestSession } from './test-session.js'
+import { createTestSession, TestSessionDataService } from './test-session.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -51,13 +51,14 @@ export function testTokenMeter(
 export function compactionServices(ctx: Context): CompactionServices {
   const tokenMeter = ctx.get('tokenMeter') as CompactionServices['tokenMeter'] | undefined
   if (!tokenMeter) throw new Error('test harness has no compaction services')
-  return { tokenMeter, sessionProjections: ctx.sessionProjections }
+  return { tokenMeter, sessionData: ctx.sessionData, sessionProjections: ctx.sessionProjections }
 }
 
 export let callSeq = 0
 
 /** Mount SystemPrompt, ToolRuntime, native execution, and the plugin on one context. */
 export async function mountPlugins(ctx: Context, dir: string, config: Record<string, unknown> = {}): Promise<void> {
+  await ctx.plugin(TestSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)

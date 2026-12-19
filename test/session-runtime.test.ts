@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { createTestSession } from './fixtures/test-session.js'
+import { createTestSession, TestSessionDataService } from './fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
 import { registerProjection, selectedModel, surfaceEvents } from '../src/session-runtime.js'
@@ -28,6 +28,7 @@ describe('Session runtime compatibility', () => {
 
   it('reads the handle returned by a current host', async () => {
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const projection = await registerProjection(ctx, definition)
     expect(projection.stateOf(createTestSession(SessionId('current-runtime')))).toBe(false)
