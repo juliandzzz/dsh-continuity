@@ -138,6 +138,7 @@ export function parseMemoryLanguage(raw: string): MemoryLanguage | null {
 
 interface SettingsFormState {
   readonly dreamModel: ModelRouteDto
+  readonly extractModel: ModelRouteDto
   readonly autoMemory: boolean
   readonly language: MemoryLanguage
   readonly searchLimit: number
@@ -150,6 +151,7 @@ interface SettingsFormState {
 function settingsFormFromConfig(config: ConfigDto): SettingsFormState {
   return {
     dreamModel: config.dreamModel,
+    extractModel: config.extractModel,
     autoMemory: config.memoryAutoMemoryEnabled,
     language: config.memoryLanguage,
     searchLimit: config.memorySearchLimit,
@@ -170,6 +172,11 @@ function buildSettingsConfigPatch(form: SettingsFormState): ConfigPatchDto {
         provider: form.dreamModel.provider ?? '',
         model: form.dreamModel.model ?? '',
         reasoningEffort: form.dreamModel.reasoningEffort ?? '',
+      },
+      extractModel: {
+        provider: form.extractModel.provider ?? '',
+        model: form.extractModel.model ?? '',
+        reasoningEffort: form.extractModel.reasoningEffort ?? '',
       },
     },
     retrieval: { rerank: form.rerank, denseMinSimilarity: form.denseMinSim },
@@ -240,6 +247,14 @@ function renderSettingsForm(
         providers,
         value: form.dreamModel,
         onChange: dreamModel => onPatch({ dreamModel }),
+        t,
+      }),
+      React.createElement(ui.ModelRoutePicker, {
+        title: t('settingsExtractModel'),
+        emptyLabel: t('routeSkipGemini'),
+        providers,
+        value: form.extractModel,
+        onChange: extractModel => onPatch({ extractModel }),
         t,
       }),
     ),

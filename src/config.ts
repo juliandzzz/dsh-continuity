@@ -75,6 +75,7 @@ export interface MemoryConfigInput {
   readonly language?: MemoryLanguage
   readonly autoMemoryEnabled?: boolean
   readonly dreamModel?: ModelRouteConfig
+  readonly extractModel?: ModelRouteConfig
 }
 
 export interface PluginConfigInput {
@@ -105,6 +106,7 @@ export interface ResolvedConfig {
   readonly memoryLanguage: MemoryLanguage
   readonly memoryAutoMemoryEnabled: boolean
   readonly dreamModel: ModelRouteConfig
+  readonly extractModel: ModelRouteConfig
   readonly retrieval: RetrievalSettings
   readonly reflect: ReflectSettings
   readonly dream: DreamSettings
@@ -148,6 +150,14 @@ export const Config = z.object({
         .volatile(),
       autoMemoryEnabled: z.boolean().default(true).volatile(),
       dreamModel: z
+        .object({
+          provider: z.string().default(''),
+          model: z.string().default(''),
+          reasoningEffort: z.string().default(''),
+        })
+        .default({})
+        .volatile(),
+      extractModel: z
         .object({
           provider: z.string().default(''),
           model: z.string().default(''),
@@ -253,6 +263,7 @@ export function resolveConfig(rawConfig: Record<string, unknown> | PluginConfigI
     memoryLanguage,
     memoryAutoMemoryEnabled: readBool(mem.autoMemoryEnabled, true),
     dreamModel: normalizeRoute(mem.dreamModel),
+    extractModel: normalizeRoute(mem.extractModel),
     retrieval: {
       rrfK: readPosInt(ret.rrfK, 60, 'retrieval.rrfK'),
       candidateLimit: readPosInt(ret.candidateLimit, 30, 'retrieval.candidateLimit'),

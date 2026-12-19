@@ -278,6 +278,7 @@ describe('V2 DSH WebUI Client plugin', () => {
         memorySearchLimit: 5,
         memoryAutoMemoryEnabled: true,
         dreamModel: {},
+        extractModel: {},
         retrieval: { rerank: false, denseMinSimilarity: 0.4 },
         dream: {
           dailyEnabled: false,

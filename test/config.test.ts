@@ -7,6 +7,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as HistoryNotes from '../src/index.js'
 
 import { setup, fakeAgent, execute, valueOf, newSession, announce, say, settle } from './fixtures/fixtures.js'
+import { TestSessionDataService } from './fixtures/test-session.js'
 import { onTempCleanup, tempRoot } from './fixtures/temp-root.js'
 
 describe('config', () => {
@@ -27,6 +28,7 @@ describe('config', () => {
       memoryLanguage: 'en',
       memoryAutoMemoryEnabled: true,
       dreamModel: {},
+      extractModel: {},
       retrieval: {
         rrfK: 60,
         candidateLimit: 30,
@@ -113,6 +115,7 @@ describe('config', () => {
     const dir = await tempRoot('dsh-cfg-cordis-')
     const ctx = new Context()
     onTempCleanup(() => ctx.fiber.dispose())
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

@@ -26,8 +26,8 @@ import {
   type DreamRunParams,
   type DreamStatusSnapshot,
 } from './dream.js'
-import { extractDailyCardFromSession } from './extractor.js'
-import { listSelectableModels, type LlmCatalogLike, type LlmProviderOption } from './llm.js'
+import { extractDailyCardFromSession, isGeminiModel } from './extractor.js'
+import { listSelectableModels, resolveModelRoute, type LlmCatalogLike, type LlmProviderOption } from './llm.js'
 import { DreamScheduler, formatLocalDate, type DreamScheduleStatus } from './scheduler.js'
 
 export const VOYAGE_CREDENTIAL_REF: CredentialRef = credentialRef('VOYAGE_API_KEY')
@@ -205,6 +205,7 @@ export class ContinuityMemoryService {
 
     const callConfig = context.callConfig ?? context.session.requestHeader()?.config
     if (!callConfig) return
+    if (isGeminiModel(callConfig.model) && !resolveModelRoute(cfg.extractModel)) return
 
     const turn = event.data.turn
     const controller = new AbortController()
@@ -218,6 +219,7 @@ export class ContinuityMemoryService {
         llm,
         session: context.session,
         callConfig,
+        extractModel: cfg.extractModel,
         language: cfg.memoryLanguage,
         signal: controller.signal,
       })

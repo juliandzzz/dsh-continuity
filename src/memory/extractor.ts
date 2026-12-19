@@ -1,27 +1,42 @@
 /**
- * Single prefix-cached post-turn memory extraction via DSH `ctx.llm`.
+ * Single post-turn memory extraction via DSH `ctx.llm`.
  *
- * Replaces the V1 two-LLM-call pipeline (`findings.ts` + `daemon/worker.rs`) with
- * one prefix-cached call over the session surface that emits a structured daily card
- * (or `{ skip: true }` when nothing durable happened).
+ * Non-Gemini sessions reuse the live session's `[...surfaceMessages, prompt]`
+ * prefix cache directly. Gemini sessions route to the user-configured
+ * `memory.extractModel` (or skip when unset) using an append-only, plain-text
+ * projection of the current context window (user messages, reasoning / thought
+ * summaries, tool calls, tool results, and replies) so Gemini's account-scoped
+ * KV prefix cache is never branched while the external extract model keeps its
+ * own prefix cache warm across turns.
  *
  * @module dsh-continuity/memory/extractor
  */
 
 import {
+  createAssistantMessage,
   createUserMessage,
   type GenerateOptions,
   type LlmCallConfig,
   type LlmRuntime,
   type Message,
+  type ReasoningEffortId,
   type ToolHistory,
   type ToolSchema,
 } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
-import type { MemoryLanguage } from '../config.js'
+import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { MemoryLanguage, ModelRouteConfig } from '../config.js'
+import { historyEventOf, isIndexedUserSource } from '../history/history-event.js'
 import { buildEntries, surfaceEvents } from '../session-runtime.js'
 import { parseLlmJsonObject } from './json-repair.js'
-import { streamBlocks, type MemoryLlmPurpose, type StreamedBlocks } from './llm.js'
+import { resolveModelRoute, streamBlocks, type MemoryLlmPurpose, type StreamedBlocks } from './llm.js'
+
+export const EXTERNAL_EXTRACTION_SYSTEM_PROMPT = [
+  'You observe a conversation window between a user and an AI assistant to extract durable project/user knowledge.',
+  'Assistant messages may contain `<thinking>` blocks (model thinking or thought summaries) and `<tool_call>` blocks; user messages may contain `<tool_result>` blocks.',
+  'Follow the final extraction instruction strictly: return ONLY one raw JSON object and never invoke tools.',
+].join('\n')
+
+const MAX_EXTERNAL_TOOL_RESULT_CHARS = 32_000
 
 export interface ExtractedDailyCard {
   readonly topic: string
@@ -39,8 +54,20 @@ export interface ExtractFromSessionOptions {
   readonly llm: Pick<LlmRuntime, 'stream'>
   readonly session: Session
   readonly callConfig?: Readonly<LlmCallConfig>
+  readonly extractModel?: ModelRouteConfig
   readonly language: MemoryLanguage
   readonly signal?: AbortSignal
+}
+
+/**
+ * Gemini's implicit KV prefix cache drops the conversation body back to
+ * `systemInstruction` when a post-turn extraction branches off the live session
+ * prefix on the same account.
+ */
+export function isGeminiModel(model: string): boolean {
+  const normalized = model.trim().toLowerCase()
+  const bare = normalized.includes('/') ? normalized.slice(normalized.lastIndexOf('/') + 1) : normalized
+  return bare === 'gemini' || bare.startsWith('gemini-') || bare.startsWith('gemini.') || bare.startsWith('gemini_')
 }
 
 export async function extractDailyCardFromSession(options: ExtractFromSessionOptions): Promise<ExtractionOutcome> {
@@ -49,25 +76,43 @@ export async function extractDailyCardFromSession(options: ExtractFromSessionOpt
   const callConfig = options.callConfig ?? header?.config
   if (!callConfig) return { ok: true, card: null }
 
-  const entries = buildEntries(session, surfaceEvents(session))
-  const surfaceMessages = entries.map(entry => entry.message).filter((m): m is Message => m !== null)
-  if (surfaceMessages.length === 0) return { ok: true, card: null }
-
   const instruction = buildExtractionInstruction(options.language)
   const prompt = createUserMessage({
     content: [{ type: 'text', text: instruction }],
     source: { kind: 'user' },
   })
-  const tools: readonly ToolSchema[] | undefined = header?.tools
-  const toolHistory: ToolHistory = session.toolHistory()
-  const request: GenerateOptions<MemoryLlmPurpose> = {
-    ...callConfig,
-    messages: [...surfaceMessages, prompt],
-    toolHistory,
-    sessionId: session.id,
-    purpose: 'memory-extract',
-    ...(tools !== undefined ? { tools: [...tools] } : {}),
-    ...(options.signal ? { signal: options.signal } : {}),
+
+  let request: GenerateOptions<MemoryLlmPurpose>
+  if (isGeminiModel(callConfig.model)) {
+    const externalRoute = resolveModelRoute(options.extractModel ?? {})
+    if (!externalRoute) return { ok: true, card: null }
+    const windowMessages = buildWindowExtractMessages(session, externalRoute)
+    if (windowMessages.length === 0) return { ok: true, card: null }
+    request = {
+      provider: externalRoute.provider,
+      model: externalRoute.model,
+      system: EXTERNAL_EXTRACTION_SYSTEM_PROMPT,
+      messages: [...windowMessages, prompt],
+      sessionId: SessionId(`${session.id}:memory-extract`),
+      purpose: 'memory-extract',
+      ...(externalRoute.reasoningEffort ? { reasoningEffort: externalRoute.reasoningEffort as ReasoningEffortId } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    }
+  } else {
+    const entries = buildEntries(session, surfaceEvents(session))
+    const surfaceMessages = entries.map(entry => entry.message).filter((m): m is Message => m !== null)
+    if (surfaceMessages.length === 0) return { ok: true, card: null }
+    const tools: readonly ToolSchema[] | undefined = header?.tools
+    const toolHistory: ToolHistory = session.toolHistory()
+    request = {
+      ...callConfig,
+      messages: [...surfaceMessages, prompt],
+      toolHistory,
+      sessionId: session.id,
+      purpose: 'memory-extract',
+      ...(tools !== undefined ? { tools: [...tools] } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    }
   }
 
   let result: StreamedBlocks
@@ -88,6 +133,27 @@ export async function extractDailyCardFromSession(options: ExtractFromSessionOpt
   }
 
   return parseExtractedCard(result.text)
+}
+
+/**
+ * Project the current context window (`session.surface`) into a deterministic,
+ * append-only plain-text message list suitable for an external extraction model.
+ *
+ * Preserves informative user messages, assistant reasoning / thought summaries,
+ * tool calls, tool results, and assistant replies while stripping injected
+ * boilerplate (`runtime-context`, `time-context`, etc.) and provider-private
+ * `replayState` so prefix caching on the external model stays warm across turns.
+ */
+export function buildWindowExtractMessages(
+  session: Session,
+  route: { readonly provider: string; readonly model: string },
+): Message[] {
+  const messages: Message[] = []
+  for (const event of surfaceEvents(session)) {
+    const projected = projectSurfaceEventForExtract(event, route)
+    if (projected) messages.push(projected)
+  }
+  return messages
 }
 
 export function buildExtractionInstruction(language: MemoryLanguage): string {
@@ -141,6 +207,134 @@ export function parseExtractedCard(raw: string): ExtractionOutcome {
       wikilinks,
     },
   }
+}
+
+function projectSurfaceEventForExtract(
+  event: SessionEvent,
+  route: { readonly provider: string; readonly model: string },
+): Message | undefined {
+  const data = asRecord(event.data)
+  if (!data) return undefined
+
+  if (event.type === 'compaction/summary') {
+    const text = historyEventOf(event)?.text.trim() ?? ''
+    if (!text) return undefined
+    return createUserMessage({
+      content: [{ type: 'text', text: `[Compaction Summary]\n${text}` }],
+      source: { kind: 'user' },
+    })
+  }
+
+  if (event.type === 'user/message') {
+    const source = asRecord(data['source'])
+    const kind = typeof source?.['kind'] === 'string' ? source['kind'] : undefined
+    if (!isIndexedUserSource(kind)) return undefined
+    const text = renderUserOrToolContent(data['content']).trim()
+    if (!text) return undefined
+    return createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'user' },
+    })
+  }
+
+  if (event.type === 'assistant/message') {
+    const message = asRecord(data['message'])
+    const content = message?.['content']
+    if (!Array.isArray(content)) return undefined
+    const parts: string[] = []
+    for (const block of content) {
+      const rec = asRecord(block)
+      if (!rec) continue
+      if (rec['type'] === 'reasoning' && typeof rec['text'] === 'string') {
+        const thought = rec['text'].trim()
+        if (thought) parts.push(`<thinking>\n${thought}\n</thinking>`)
+      } else if (rec['type'] === 'tool-call' && typeof rec['name'] === 'string') {
+        const id = typeof rec['id'] === 'string' && rec['id'].trim() ? ` id="${rec['id'].trim()}"` : ''
+        const args = formatToolArguments(rec['arguments'] ?? rec['input'])
+        parts.push(`<tool_call name="${rec['name']}"${id}>\n${args}\n</tool_call>`)
+      } else if (rec['type'] === 'text' && typeof rec['text'] === 'string') {
+        const reply = rec['text'].trim()
+        if (reply) parts.push(reply)
+      }
+    }
+    if (parts.length === 0) return undefined
+    return createAssistantMessage({
+      content: [{ type: 'text', text: parts.join('\n\n') }],
+      source: { provider: route.provider, model: route.model },
+    })
+  }
+
+  if (event.type === 'tool/result') {
+    const message = asRecord(data['message'])
+    if (!message) return undefined
+    const callId = typeof message['toolCallId'] === 'string' ? message['toolCallId'].trim() : ''
+    const errorRec = asRecord(data['error'])
+    const errorName = typeof errorRec?.['name'] === 'string' ? errorRec['name'] : undefined
+    const isError = errorName !== undefined || message['isError'] === true
+    const body = truncateDeterministic(
+      renderUserOrToolContent(message['content']).trim(),
+      MAX_EXTERNAL_TOOL_RESULT_CHARS,
+    )
+    if (!body && !isError) return undefined
+    const idAttr = callId ? ` call_id="${callId}"` : ''
+    const errAttr = errorName ? ` error="${errorName}"` : isError ? ' error="true"' : ''
+    return createUserMessage({
+      content: [{ type: 'text', text: `<tool_result${idAttr}${errAttr}>\n${body}\n</tool_result>` }],
+      source: { kind: 'user' },
+    })
+  }
+
+  return undefined
+}
+
+function renderUserOrToolContent(content: unknown): string {
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const block of content) {
+    const rec = asRecord(block)
+    if (!rec) continue
+    if (rec['type'] === 'text' && typeof rec['text'] === 'string') {
+      if (rec['text']) parts.push(rec['text'])
+    } else if (rec['type'] === 'image') {
+      const att = asRecord(rec['attachment'])
+      const label =
+        typeof att?.['name'] === 'string'
+          ? att['name']
+          : typeof att?.['attachmentId'] === 'string'
+            ? att['attachmentId']
+            : 'image'
+      parts.push(`[image: ${label}]`)
+    } else if (rec['type'] === 'file') {
+      const att = asRecord(rec['attachment'])
+      const label =
+        typeof att?.['name'] === 'string'
+          ? att['name']
+          : typeof att?.['attachmentId'] === 'string'
+            ? att['attachmentId']
+            : 'file'
+      parts.push(`[file: ${label}]`)
+    }
+  }
+  return parts.join('\n')
+}
+
+function formatToolArguments(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim()
+  if (raw === undefined || raw === null) return '{}'
+  try {
+    return JSON.stringify(raw)
+  } catch {
+    return '{}'
+  }
+}
+
+function truncateDeterministic(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  return `${text.slice(0, maxChars).trimEnd()}\n...[truncated]`
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
 }
 
 function trimmedStrings(value: unknown): string[] {

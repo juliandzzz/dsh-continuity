@@ -27,7 +27,10 @@ export {
   type LlmProviderOption,
 } from './llm.js'
 export {
+  EXTERNAL_EXTRACTION_SYSTEM_PROMPT,
+  buildWindowExtractMessages,
   extractDailyCardFromSession,
+  isGeminiModel,
   parseExtractedCard,
   type ExtractedDailyCard,
   type ExtractionOutcome,

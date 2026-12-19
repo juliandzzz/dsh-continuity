@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
-import { createTestSession } from '../fixtures/test-session.js'
+import { createTestSession, TestSessionDataService } from '../fixtures/test-session.js'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -12,7 +12,10 @@ import * as HistoryNotes from '../../src/index.js'
 import { loadNativeModule } from '../../src/native-engine.js'
 import { resolveConfig, type PluginConfigInput } from '../../src/config.js'
 import {
+  EXTERNAL_EXTRACTION_SYSTEM_PROMPT,
+  buildWindowExtractMessages,
   extractDailyCardFromSession,
+  isGeminiModel,
   parseExtractedCard,
   parseLlmJsonObject,
   listSelectableModels,
@@ -190,6 +193,181 @@ describe('V2 single-call extractor', () => {
     expect(capturedOpts?.temperature).toBe(0.1)
     expect(capturedOpts?.stop).toEqual(['END'])
     expect(capturedOpts?.tools?.map(t => t.name)).toEqual(['read'])
+  })
+
+  it('skips post-turn memory extraction for Gemini models to avoid KV prefix cache invalidation', async () => {
+    expect(isGeminiModel('gemini-4-neon')).toBe(true)
+    expect(isGeminiModel('google/gemini-4-hydrogen')).toBe(true)
+    expect(isGeminiModel('models/gemini-4-carbon')).toBe(true)
+    expect(isGeminiModel('gpt-6.2-sol')).toBe(false)
+    expect(isGeminiModel('claude-opus-5-5')).toBe(false)
+    expect(isGeminiModel('deepseek-v4.1-flash')).toBe(false)
+
+    const session = makeSessionWithTurn('sess-gemini-skip')
+    session.append('request/header', {
+      header: {
+        config: { provider: 'google', model: 'gemini-4-neon' },
+      },
+      reason: 'initial',
+    })
+    const streamSpy = vi.fn()
+    const llm: LlmCatalogLike = { stream: streamSpy as never }
+
+    const outcome = await extractDailyCardFromSession({ session, llm, language: 'en' })
+    expect(outcome).toEqual({ ok: true, card: null })
+    expect(streamSpy).not.toHaveBeenCalled()
+
+    const dir = await tempRoot('dsh-v2-gemini-skip-')
+    const engine = new nativeModule!.NativeContinuityEngine(dir)
+    const service = new ContinuityMemoryService({
+      engine,
+      getConfig: () => resolveConfig({ rootDir: dir, memory: { enabled: true, autoMemoryEnabled: true } }),
+      getLlm: () => llm,
+      getCredentials: () => undefined,
+    })
+    try {
+      const turnEnd = session.append('turn/end', { turn: 1, reason: { kind: 'stop' } } as never)
+      service.onTurnEnd(turnEnd, { session })
+      await service.waitForPendingExtractions()
+      expect(streamSpy).not.toHaveBeenCalled()
+    } finally {
+      await service.dispose()
+    }
+  })
+
+  it('routes Gemini sessions to configured extractModel with current-window user, thinking, tool calls, tool results, and replies', async () => {
+    const session = createTestSession(SessionId('sess-gemini-ext'))
+    session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: '<system-reminder>Time sampled</system-reminder>' }],
+        source: { kind: 'time-context' } as never,
+      }),
+      { surfaceOp: 'append' },
+    )
+    session.append(
+      'user/message',
+      createUserMessage({
+        content: [{ type: 'text', text: 'Investigate why Gemini prefix cache drops on s01.' }],
+        source: { kind: 'user' },
+      }),
+      { surfaceOp: 'append' },
+    )
+    session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 1,
+        stream: [],
+        message: createAssistantMessage({
+          content: [
+            { type: 'reasoning', text: 'Thought summary: check post-turn memory extractor.' },
+            { type: 'tool-call', id: 'call_1' as ToolCallId, name: 'read', arguments: '{"path":"extractor.ts"}' },
+          ],
+          source: { provider: 'google', model: 'gemini-4-neon', replayState: { opaque: 'secret' } },
+        }),
+      },
+      { surfaceOp: 'append' },
+    )
+    session.append(
+      'tool/result',
+      {
+        turn: 1,
+        step: 1,
+        message: {
+          role: 'tool',
+          source: { kind: 'tool', callId: 'call_1' as ToolCallId },
+          toolCallId: 'call_1' as ToolCallId,
+          content: [{ type: 'text', text: 'sessionId: session.id' }],
+          isError: false,
+        },
+      } as never,
+      { surfaceOp: 'append' },
+    )
+    session.append(
+      'assistant/message',
+      {
+        turn: 1,
+        step: 2,
+        stream: [],
+        message: createAssistantMessage({
+          content: [
+            { type: 'reasoning', text: 'Thought summary: confirmed root cause.' },
+            { type: 'text', text: 'Root cause confirmed: post-turn branching invalidates Gemini KV cache.' },
+          ],
+          source: { provider: 'google', model: 'gemini-4-neon' },
+        }),
+      },
+      { surfaceOp: 'append' },
+    )
+    session.append('request/header', {
+      header: {
+        config: { provider: 'google', model: 'gemini-4-neon', reasoningEffort: 'high' as never },
+        tools: [{ name: 'read', description: 'Read file', parameters: { type: 'object' } }],
+      },
+      reason: 'initial',
+    })
+
+    let capturedOpts: Parameters<LlmCatalogLike['stream']>[0] | undefined
+    const baseLlm = mockLlm(() =>
+      JSON.stringify({
+        skip: false,
+        topic: 'gemini-extract-model',
+        title: 'External Extract Model for Gemini',
+        summary: 'Gemini sessions route memory extraction to extractModel.',
+        facts: ['External extractModel receives projected window messages including thought summaries.'],
+        wikilinks: ['prefix-cache'],
+      }),
+    )
+    const llm: LlmCatalogLike = {
+      ...baseLlm,
+      stream: opts => {
+        capturedOpts = opts
+        return baseLlm.stream(opts)
+      },
+    }
+
+    const outcome = await extractDailyCardFromSession({
+      session,
+      llm,
+      extractModel: { provider: 'openai', model: 'gpt-6-luna', reasoningEffort: 'high' },
+      language: 'en',
+    })
+
+    expect(outcome.ok).toBe(true)
+    expect(outcome.ok && outcome.card?.topic).toBe('gemini-extract-model')
+    expect(capturedOpts?.provider).toBe('openai')
+    expect(capturedOpts?.model).toBe('gpt-6-luna')
+    expect(capturedOpts?.reasoningEffort).toBe('high')
+    expect(capturedOpts?.system).toBe(EXTERNAL_EXTRACTION_SYSTEM_PROMPT)
+    expect(capturedOpts?.sessionId).toBe(`${session.id}:memory-extract`)
+    expect(capturedOpts?.tools).toBeUndefined()
+    expect(capturedOpts?.toolHistory).toBeUndefined()
+    // 4 projected window messages (user, assistant tool-call+thinking, tool_result, assistant reply+thinking) + 1 extraction prompt
+    expect(capturedOpts?.messages.length).toBe(5)
+    const combinedText = capturedOpts!.messages
+      .flatMap(m => m.content)
+      .filter((b): b is { type: 'text'; text: string } => b.type === 'text')
+      .map(b => b.text)
+      .join('\n')
+    expect(combinedText).toContain('Investigate why Gemini prefix cache drops on s01.')
+    expect(combinedText).toContain('<thinking>\nThought summary: check post-turn memory extractor.\n</thinking>')
+    expect(combinedText).toContain('<tool_call name="read" id="call_1">')
+    expect(combinedText).toContain('<tool_result call_id="call_1">')
+    expect(combinedText).toContain('Root cause confirmed: post-turn branching invalidates Gemini KV cache.')
+    expect(combinedText).not.toContain('Time sampled')
+    expect(JSON.stringify(capturedOpts?.messages)).not.toContain('opaque')
+
+    // Appending turn 2 preserves exact earlier projected messages for prefix-cache reuse on extractModel.
+    const prefixTurn1 = capturedOpts!.messages.slice(0, 4).map(m => m.content)
+    session.append(
+      'user/message',
+      createUserMessage({ content: [{ type: 'text', text: 'Follow-up turn 2.' }], source: { kind: 'user' } }),
+      { surfaceOp: 'append' },
+    )
+    const nextWindow = buildWindowExtractMessages(session, { provider: 'openai', model: 'gpt-6-luna' })
+    expect(nextWindow.slice(0, 4).map(m => m.content)).toEqual(prefixTurn1)
+    expect(nextWindow.length).toBe(5)
   })
 })
 
@@ -735,6 +913,7 @@ describe('registerContinuityRpc lifecycle', () => {
     if (!nativeModule) return
     const dir = await tempRoot('dsh-v2-settings-creds-')
     const ctx = new Context()
+    await ctx.plugin(TestSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

@@ -97,6 +97,7 @@ export interface ConfigDto {
   readonly memoryLanguage: MemoryLanguage
   readonly memoryAutoMemoryEnabled: boolean
   readonly dreamModel: ModelRouteDto
+  readonly extractModel: ModelRouteDto
   readonly retrieval: {
     readonly rerank: boolean
     readonly denseMinSimilarity: number
@@ -124,6 +125,7 @@ export interface ConfigPatchDto {
     readonly language?: MemoryLanguage
     readonly searchLimit?: number
     readonly dreamModel?: ModelRouteDto
+    readonly extractModel?: ModelRouteDto
   }
   readonly retrieval?: {
     readonly rerank?: boolean
