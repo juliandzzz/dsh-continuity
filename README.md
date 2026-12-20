@@ -72,3 +72,7 @@ pnpm run check          # oxlint + type-aware lint + oxfmt --check + tsrs typech
 ## Architecture
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the single cold-start map of entrypoints, module ownership, subsystem state machines, RPC contract, and core invariants.
+
+## License
+
+MIT + NO CLAUDE License (`MITNC-1.0`). See [LICENSE](LICENSE).

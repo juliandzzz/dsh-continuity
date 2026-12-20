@@ -2,6 +2,7 @@
 name = "continuity"
 version.workspace = true
 edition.workspace = true
+license-file = "../../LICENSE"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

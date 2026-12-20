@@ -2,7 +2,7 @@
   "name": "dsh-continuity",
   "version": "0.1.0",
   "description": "Session handoff compaction, history search, and lifelong memory plugin for DeepSeek Harness",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "juliandzzz",
   "repository": {
     "type": "git",
